@@ -4,6 +4,7 @@
 import legado from "./legacy.js";
 import { handleAlmoxarifado, handleEstoqueImpressao, integrarTelaAlmoxarifado, adaptarMeuEspacoAlmoxarife, injetarLinkAlmoxarifado, injetarGestaoEquipeAlmoxarifado, ehFuncionarioAlmoxarifado, deveBloquearRotaAlmoxarife } from "./modules/almoxarifado.js";
 import { obterUsuarioLogado } from "./core/auth.js";
+import { adicionarControlesTabelas } from "./modules/table-collapse.js";
 
 export default {
   ...legado,
@@ -18,7 +19,7 @@ export default {
         const shellRequest = new Request(shellUrl,{method:"GET",headers:request.headers});
         const shellOriginal = await legado.fetch(shellRequest,env,ctx);
         const shell = await injetarLinkAlmoxarifado(shellOriginal,shellRequest,env);
-        return integrarTelaAlmoxarifado(respostaEstoque,shell,"Estoque da Impressão");
+        return adicionarControlesTabelas(await integrarTelaAlmoxarifado(respostaEstoque,shell,"Estoque da Impressão"));
       }
       return respostaEstoque;
     }
@@ -37,7 +38,7 @@ export default {
         });
         const shellOriginal = await legado.fetch(shellRequest, env, ctx);
         const shell = await injetarLinkAlmoxarifado(shellOriginal, shellRequest, env);
-        return integrarTelaAlmoxarifado(respostaAlmox, shell);
+        return adicionarControlesTabelas(await integrarTelaAlmoxarifado(respostaAlmox, shell));
       }
       return respostaAlmox;
     }
@@ -70,6 +71,6 @@ export default {
     const response = await legado.fetch(request, env, ctx);
     const espacoColaborador = await adaptarMeuEspacoAlmoxarife(response, request, env);
     const comNavegacao = await injetarLinkAlmoxarifado(espacoColaborador, request, env);
-    return injetarGestaoEquipeAlmoxarifado(comNavegacao, request, env);
+    return adicionarControlesTabelas(await injetarGestaoEquipeAlmoxarifado(comNavegacao, request, env));
   }
 };
