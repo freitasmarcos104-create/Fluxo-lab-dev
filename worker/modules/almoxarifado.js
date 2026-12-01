@@ -1,3 +1,4 @@
+import { gravarResina, painelResinas } from "./resinas.js";
 import { obterUsuarioLogado, criarHashSenha } from "../core/auth.js";
 import { cabecalhosSegurancaV30, htmlResponse } from "../core/http.js";
 
@@ -578,7 +579,7 @@ function formularioInventario(lotes) {
 
 function layoutAlmox(user, view, content, gerente, notice = "", almoxarifeExclusivo = false, linksOverride = null) {
   const links = linksOverride || (gerente
-    ? [["dashboard","Painel"],["itens","Itens"],["entrada","Entrada"],["requisicoes","Requisições"],["lotes","Lotes"],["movimentos","Movimentos"],["inventario","Inventário"]]
+    ? [["dashboard","Painel"],["itens","Itens"],["entrada","Entrada"],["resinas","Resinas"],["requisicoes","Requisições"],["lotes","Lotes"],["movimentos","Movimentos"],["inventario","Inventário"]]
     : [["itens","Consultar materiais"],["requisicoes","Requisições"]]);
   const nav = links.map(([key,label]) => '<a class="' + (view === key ? "ativo" : "") + '" href="' + (key === "estoque" ? "/digital/estoque" : "/almoxarifado?view=" + key) + '">' + label + "</a>").join("");
   const css = [
@@ -622,7 +623,9 @@ async function renderView(env, user, url) {
   let requisicoes = [];
   const notice = String(url.searchParams.get("ok") || url.searchParams.get("erro") || "");
 
-  if (view === "dashboard") {
+  if (view === "resinas") {
+    content = await painelResinas(env.db,itens,lotes,"/almoxarifado/resinas",gerenteAlmox(user));
+  } else if (view === "dashboard") {
     const painel = await dadosPainel(env);
     const semEstoque = itens.filter((i) => Number(i.saldo_almoxarifado_disponivel || 0) <= 0);
     const vencendo = lotes.filter((l) => Number(l.saldo) > 0 && l.validade &&
@@ -959,6 +962,10 @@ export async function handleEstoqueImpressao(request, env, url) {
         return redirecionar("/digital/estoque?erro=" + encodeURIComponent("Origem da solicitação não autorizada."));
       }
       const form = await request.formData();
+      if (form.get("acao")==="resinas") {
+        await gravarResina(env.db,user,form,gerenteAlmox(user));
+        return redirecionar("/digital/estoque?view=resinas&ok=Registro+salvo");
+      }
       await registrarConsumoImpressao(env,user,{
         lote_id:String(form.get("lote_id") || ""),
         quantidade:String(form.get("quantidade") || ""),
@@ -972,8 +979,12 @@ export async function handleEstoqueImpressao(request, env, url) {
     const todosLotes = await dadosLotes(env);
     const lotes = todosLotes.filter((l) => l.estoque === "IMPRESSAO");
     const itens = await dadosItens(env);
+    if (url.searchParams.get("view")==="resinas") {
+      const content=await painelResinas(env.db,itens,todosLotes,"/digital/estoque",gerenteAlmox(user));
+      return respostaHtml(layoutAlmox(user,"estoque",content,false,url.searchParams.get("ok")||"",false,[["estoque","Estoque da Impressão"]]));
+    }
     const comSaldo = itens.filter((i) => Number(i.saldo_impressao || 0) > 0);
-    const content = '<section class="panel"><h2>Materiais disponíveis</h2>' +
+    const content = '<p><a href="/digital/estoque?view=resinas">Gestão de resinas</a></p><section class="panel"><h2>Materiais disponíveis</h2>' +
       renderTabelaLotes(lotes.filter((l) => Number(l.saldo) > 0),false) +
       '</section><section class="panel"><h2>Registrar uso</h2>' +
       formularioConsumoImpressao(lotes) + '</section>' +
@@ -1005,6 +1016,11 @@ export async function handleAlmoxarifado(request, env, url) {
     if (url.pathname.startsWith("/almoxarifado/equipe/")) {
       return redirecionar(await processarEquipeAlmoxarifado(request,env,user,url.pathname));
     }
+    if (url.pathname === "/almoxarifado/resinas" && request.method === "POST") {
+      if (!await podeGerenciarAlmox(env,user)) return respostaJson({erro:"Acesso restrito."},403);
+      await gravarResina(env.db,user,await request.formData(),gerenteAlmox(user));
+      return redirecionar("/almoxarifado?view=resinas&ok=Registro+salvo");
+    }
     if (isApi) {
       if (request.method !== "GET" && request.method !== "POST") return respostaJson({erro:"Método não permitido."},405);
       return await handleApi(request,env,url,user);
@@ -1017,6 +1033,9 @@ export async function handleAlmoxarifado(request, env, url) {
   } catch (error) {
     const message = String(error?.message || "Falha ao processar a operação.").slice(0,300);
     if (isApi) return respostaJson({erro:message},400);
+    if (url.searchParams.get("view")==="resinas" || url.pathname==="/almoxarifado/resinas") {
+      return respostaHtml(layoutAlmox(user,"resinas",'<section class="panel"><p>'+escaparHtmlAlmox(message)+'</p><a href="/almoxarifado?view=resinas">Voltar às resinas</a></section>',await podeGerenciarAlmox(env,user)),400);
+    }
     const view = String(url.searchParams.get("view") || "dashboard");
     return redirecionar("/almoxarifado?view=" + encodeURIComponent(view) + "&erro=" + encodeURIComponent(message));
   }
