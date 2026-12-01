@@ -117,3 +117,26 @@ test("maquiagem considera apenas coroa e faceta e distingue conclusões antigas"
   assert.equal(progressoConfeccao([placa,coroa],4,null),"EM_ANDAMENTO");
   assert.equal(progressoConfeccao([{...placa,etapas_feitas:0}],0,null),"HISTORICO");
 });
+
+test("acompanhamento da remessa conta peças municipais em cada etapa aplicável",async()=>{
+ const { resumoProgressoRemessaV362DomainV45 }=await import("../worker/modules/remittance-progress.js");
+ const db=new DatabaseSync(":memory:");
+ db.exec(`
+ CREATE TABLE trabalhos(id INTEGER PRIMARY KEY,remessa_id,excluido);
+ CREATE TABLE etapas(id INTEGER PRIMARY KEY,trabalho_id,setor,status);
+ CREATE TABLE trabalhos_municipais(id INTEGER PRIMARY KEY,trabalho_id,arcada,tipo,etapas_feitas,etapa_ativa,concluido_em);
+ INSERT INTO trabalhos VALUES(1,5,0),(2,5,0),(3,5,0);
+ INSERT INTO trabalhos_municipais VALUES
+ (1,1,'SUPERIOR','PLACA_BRUXISMO',4,0,'ok'),
+ (2,2,'SUPERIOR','COROA',4,0,NULL),
+ (3,3,'INFERIOR','COROA',5,0,'ok'),
+ (4,3,'INFERIOR','PLACA_BRUXISMO',4,0,'ok');
+ `);
+ const env={db:{prepare(sql){const st=db.prepare(sql);return {bind(...args){return {first:()=>st.get(...args)}}}}}};
+ const r=await resumoProgressoRemessaV362DomainV45(env,5);
+ assert.equal(r.total,3);
+ assert.equal(r.setores["ACABAMENTO"].concluidos,3);
+ assert.equal(r.setores["MAQUIAGEM"].concluidos,1);
+ assert.equal(r.setores["FATIAMENTO"].concluidos,3);
+ db.close();
+});
