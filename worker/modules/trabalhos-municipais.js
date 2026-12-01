@@ -11,6 +11,32 @@ const tipos = {
 const arcadas = ["SUPERIOR", "INFERIOR"];
 const tipoTradicional = (tipo) => tipo === "PT" || tipo === "PPR";
 
+const etapasBase = ["CAD/CAM", "Fatiamento", "Impressão", "Acabamento"];
+const etapasEsteticas = [...etapasBase, "Maquiagem"];
+export function etapasConfeccao(tipo) {
+  if (["COROA","FACETA"].includes(tipo)) return etapasEsteticas;
+  if (["PT","PPR","PLACA_BRUXISMO"].includes(tipo)) return etapasBase;
+  return [];
+}
+
+function ativa(peca) {
+  return Boolean(peca.etapa_ativa || (peca.etapas_feitas === 0 && peca.iniciado_em && !peca.concluido_em));
+}
+
+export function progressoConfeccao(pecas, indice, legado) {
+  const aplicaveis = pecas.filter(p => etapasConfeccao(p.tipo).length > indice);
+  if (!aplicaveis.length) return legado;
+  const estados = aplicaveis.map(p => {
+    if (p.concluido_em && !p.etapas_feitas) return "HISTORICO";
+    if (p.etapas_feitas > indice) return "CONCLUIDO";
+    return p.etapas_feitas === indice && ativa(p) ? "EM_ANDAMENTO" : "AGUARDANDO";
+  });
+  if (legado) estados.push(legado);
+  if (estados.every(s => s === "HISTORICO")) return "HISTORICO";
+  if (estados.every(s => s === "CONCLUIDO")) return "CONCLUIDO";
+  return estados.some(s => s === "EM_ANDAMENTO" || s === "CONCLUIDO") ? "EM_ANDAMENTO" : "AGUARDANDO";
+}
+
 export function lerTrabalhosMunicipais(form) {
   const selecoes = arcadas.map((arcada) => {
     const valores = form.getAll(arcada.toLowerCase() + "_tipo");
@@ -91,22 +117,25 @@ export function renderPecasMunicipais(pecas, usuario, { ativo, gestao, admin, eq
   const linhas = pecas.map((peca) => {
     const rota = `/trabalhos-municipais/${Number(peca.id)}`;
     const pode = ativo && podeOperar(usuario, peca, gestao);
-    const status = peca.concluido_em ? "Concluído" : peca.iniciado_em ? "Em andamento"
+    const fluxo = etapasConfeccao(peca.tipo);
+    const etapa = fluxo[peca.etapas_feitas];
+    const emExecucao = fluxo.length ? ativa(peca) : Boolean(peca.iniciado_em);
+    const status = peca.concluido_em ? "Concluído" : emExecucao ? "Em andamento"
       : peca.designado_para ? "Designado" : "Aguardando designação";
     let acoes = "";
-    if (ativo && admin && !peca.iniciado_em && funcionarios) {
+    if (ativo && admin && !peca.concluido_em && !emExecucao && funcionarios) {
       acoes += `<form method="POST" action="${rota}/designar">
         <label>Funcionário<select name="funcionario_id" required><option value="">Selecione</option>${funcionarios}</select></label>
-        <input type="hidden" name="designado_anterior" value="${Number(peca.designado_para || 0)}">
+        <input type="hidden" name="etapa" value="${peca.etapas_feitas}"><input type="hidden" name="designado_anterior" value="${Number(peca.designado_para || 0)}">
         <button>${peca.designado_para ? "Redesignar" : "Designar"}</button></form>`;
     }
     if (pode && !peca.concluido_em) {
-      const acao = peca.iniciado_em ? "concluir" : "iniciar";
-      acoes += `<form method="POST" action="${rota}/${acao}"><button>${peca.iniciado_em ? "Concluir" : "Iniciar"}</button></form>`;
+      const acao = emExecucao ? "concluir" : "iniciar";
+      acoes += `<form method="POST" action="${rota}/${acao}"><input type="hidden" name="etapa" value="${peca.etapas_feitas}"><button>${emExecucao ? "Concluir" : "Iniciar"} ${etapa || ""}</button></form>`;
     }
     const responsavel = peca.iniciado_nome || peca.designado_nome;
     return `<tr><td>${peca.arcada === "SUPERIOR" ? "Superior" : "Inferior"}</td><td>${tipos[peca.tipo]}</td>
-      <td><strong>${status}</strong>${responsavel ? `<div class="mini">${escapeHtml(responsavel)}</div>` : ""}</td><td>${acoes}</td></tr>`;
+      <td>${fluxo.length ? (peca.concluido_em && !peca.etapas_feitas ? "Histórico sem detalhamento por etapa" : fluxo.map((e,n) => n < peca.etapas_feitas ? "✓ "+e : e === etapa ? "<b>"+e+"</b>" : e).join(" → "))+"<br>" : ""}<strong>${status}</strong>${responsavel ? `<div class="mini">${escapeHtml(responsavel)}</div>` : ""}</td><td>${acoes}</td></tr>`;
   }).join("");
   return `<section class="card" id="trabalhos-municipais"><h3>Trabalhos por arcada</h3>
     <div class="tabela-wrap"><table><thead><tr><th>Arcada</th><th>Trabalho</th><th>Situação</th><th>Ações</th></tr></thead>
@@ -138,10 +167,13 @@ export async function handleTrabalhosMunicipais(request, env, caminho, deps) {
     WHERE t.id = trabalhos_municipais.trabalho_id AND t.excluido = 0 AND t.entregue = 0
       AND t.arquivado = 0 AND r.data_finalizacao IS NULL AND r.data_entrega_real IS NULL
   )`;
+  const fluxo = etapasConfeccao(peca.tipo);
+  const form = await request.formData();
+  const esperado = Number(form.get("etapa") || 0);
+  const prontaParaIniciar = "etapa_ativa=0 AND (etapas_feitas>0 OR iniciado_em IS NULL)";
   let alteracao;
   let detalhe = `${peca.arcada} · ${tipos[peca.tipo]}`;
   if (acao === "designar") {
-    const form = await request.formData();
     const funcionarioId = Number(form.get("funcionario_id"));
     const anterior = Number(form.get("designado_anterior") || 0);
     const funcionario = await env.db.prepare(`SELECT u.id, u.nome FROM usuarios u
@@ -149,18 +181,31 @@ export async function handleTrabalhosMunicipais(request, env, caminho, deps) {
     if (!funcionario) return textResponse("Selecione um funcionário ativo do Digital.", 400);
     alteracao = await env.db.prepare(`UPDATE trabalhos_municipais
       SET designado_para = ?, designado_por = ?, designado_em = ?
-      WHERE id = ? AND iniciado_em IS NULL AND COALESCE(designado_para, 0) = ? AND ${aberto}
+      WHERE id = ? AND etapas_feitas=? AND concluido_em IS NULL AND ${prontaParaIniciar} AND COALESCE(designado_para, 0) = ? AND ${aberto}
         AND EXISTS (SELECT 1 FROM usuarios u WHERE u.id = ? AND ${funcionarioDigitalAtivo})
-    `).bind(funcionario.id, usuario.id, agora, id, anterior, funcionario.id).run();
+    `).bind(funcionario.id, usuario.id, agora, id, esperado, anterior, funcionario.id).run();
     detalhe += ` · ${funcionario.nome}`;
   } else {
     if (!podeOperar(usuario, peca, gestao)) return textResponse("O trabalho precisa ser designado a você pelo administrador.", 403);
     const iniciar = acao === "iniciar";
-    const colunas = iniciar ? "iniciado_por = ?, iniciado_em = ?" : "concluido_por = ?, concluido_em = ?";
-    const estado = iniciar ? "iniciado_em IS NULL" : "iniciado_em IS NOT NULL AND concluido_em IS NULL";
-    alteracao = await env.db.prepare(`UPDATE trabalhos_municipais SET ${colunas}
-      WHERE id = ? AND ${estado} AND (? = 1 OR designado_para = ?) AND ${aberto}
-    `).bind(usuario.id, agora, id, Number(gestao), usuario.id).run();
+    if (fluxo.length) {
+      const ultima = esperado === fluxo.length - 1;
+      const estado = iniciar ? prontaParaIniciar : "(etapa_ativa=1 OR (etapas_feitas=0 AND iniciado_em IS NOT NULL))";
+      const campos = iniciar ? "etapa_ativa=1,iniciado_em=COALESCE(iniciado_em,?),iniciado_por=COALESCE(iniciado_por,?)"
+        : "etapa_ativa=0,etapas_feitas=etapas_feitas+1" + (ultima ? ",concluido_em=?,concluido_por=?" : "");
+      const params = iniciar || ultima ? [agora,usuario.id] : [];
+      alteracao = await env.db.prepare(`UPDATE trabalhos_municipais SET ${campos}
+        WHERE id=? AND etapas_feitas=? AND concluido_em IS NULL AND ${estado}
+        AND (?=1 OR designado_para=?) AND ${aberto}`)
+        .bind(...params,id,esperado,Number(gestao),usuario.id).run();
+      detalhe += " · " + fluxo[esperado];
+    } else {
+      const colunas = iniciar ? "iniciado_por = ?, iniciado_em = ?" : "concluido_por = ?, concluido_em = ?";
+      const estado = iniciar ? "iniciado_em IS NULL" : "iniciado_em IS NOT NULL AND concluido_em IS NULL";
+      alteracao = await env.db.prepare(`UPDATE trabalhos_municipais SET ${colunas}
+        WHERE id = ? AND ${estado} AND (? = 1 OR designado_para = ?) AND ${aberto}
+      `).bind(usuario.id, agora, id, Number(gestao), usuario.id).run();
+    }
   }
   if (alteracao.meta?.changes !== 1) return textResponse("O trabalho mudou ou está indisponível. Atualize a ficha.", 409);
   await registrarHistorico(env, peca.trabalho_id, usuario.id, `PECA_MUNICIPAL_${acao.toUpperCase()}`, detalhe);
@@ -169,7 +214,7 @@ export async function handleTrabalhosMunicipais(request, env, caminho, deps) {
 
 export async function painelPecasMunicipaisDesignadas(db, usuarioId, escapeHtml) {
   const { results } = await db.prepare(`
-    SELECT tm.trabalho_id, tm.arcada, tm.tipo, tm.iniciado_em, t.paciente, r.municipio, r.numero
+    SELECT tm.trabalho_id, tm.arcada, tm.tipo, tm.etapas_feitas, tm.etapa_ativa, tm.iniciado_em, t.paciente, r.municipio, r.numero
     FROM trabalhos_municipais tm
     JOIN trabalhos t ON t.id = tm.trabalho_id
     JOIN remessas r ON r.id = t.remessa_id
@@ -183,7 +228,7 @@ export async function painelPecasMunicipaisDesignadas(db, usuarioId, escapeHtml)
     `<li><a href="/trabalhos/${Number(item.trabalho_id)}#trabalhos-municipais">${escapeHtml(item.paciente)}</a>
       · ${escapeHtml(item.municipio)}, remessa ${Number(item.numero)}
       · ${item.arcada === "SUPERIOR" ? "Superior" : "Inferior"} · ${tipos[item.tipo]}
-      · ${item.iniciado_em ? "Em andamento" : "Liberado para iniciar"}</li>`
+      · ${etapasConfeccao(item.tipo)[item.etapas_feitas] || ""} · ${ativa(item) ? "Em andamento" : "Liberado para iniciar"}</li>`
   );
   return `<section class="card"><h2>Trabalhos municipais designados a mim</h2><ul>${itens.join("")}</ul></section>`;
 }
