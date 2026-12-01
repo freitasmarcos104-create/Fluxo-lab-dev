@@ -1,5 +1,5 @@
 import {
-  camposTrabalhosMunicipais, handleTrabalhosMunicipais, lerTrabalhosMunicipais,
+  progressoConfeccao, camposTrabalhosMunicipais, handleTrabalhosMunicipais, lerTrabalhosMunicipais,
   listarDesignaveisMunicipais, listarPecasMunicipais, nomesTiposMunicipais,
   painelPecasMunicipaisDesignadas, renderPecasMunicipais, sqlPecasMunicipaisConcluidas, sqlTiposMunicipais
 } from "./modules/trabalhos-municipais.js";
@@ -11307,6 +11307,9 @@ async function listarTrabalhos(env, busca = "", pagina = 1, filtro = "ativos", r
         t.arquivado,
         t.remessa_id,
 
+        (SELECT json_group_array(json_object('tipo',tm.tipo,'etapas_feitas',tm.etapas_feitas,'etapa_ativa',tm.etapa_ativa,'iniciado_em',tm.iniciado_em,'concluido_em',tm.concluido_em))
+         FROM trabalhos_municipais tm WHERE tm.trabalho_id=t.id) AS fluxo_pecas,
+        EXISTS(SELECT 1 FROM etapas ep WHERE ep.trabalho_id=t.id) AS possui_etapas_legadas,
         CASE
           WHEN EXISTS (SELECT 1 FROM etapas ep WHERE ep.trabalho_id=t.id AND ep.setor='CAD/CAM')
            AND NOT EXISTS (SELECT 1 FROM etapas ep WHERE ep.trabalho_id=t.id AND ep.setor='CAD/CAM' AND ep.status!='CONCLUIDO')
@@ -11607,6 +11610,16 @@ async function listarProtesesRemessaV515(env, remessaId, usuario) {
   `).bind(id, ...acesso.args).all();
   return resultado.results || [];
 }
+function celulasConfeccao(trabalho) {
+  const pecas = JSON.parse(trabalho.fluxo_pecas || "[]");
+  return ["CAD/CAM","Fatiamento","Impressão","Acabamento","Maquiagem"].map((nome,i) => {
+    const legado = [trabalho.progresso_cad,trabalho.progresso_fat,trabalho.progresso_imp,trabalho.progresso_acb][i];
+    const estado = progressoConfeccao(pecas,i,trabalho.possui_etapas_legadas ? legado : null);
+    const indicador = estado === "HISTORICO" ? '<span title="Concluído antes do controle por etapa">Hist.</span>'
+      : estado ? indicadorProgressoSetorV3411(estado,nome) : '<span title="Etapa não aplicável">—</span>';
+    return '<td style="text-align:center;min-width:42px">'+indicador+'</td>';
+  }).join("");
+}
 function paginaTrabalhos(usuario, dados, busca, filtro, remessasMes, remessasSelecao, mesRemessas, remessaFiltro = 0, pacientesSemRemessa = [], designacoesRemessaFiltro = [], resumoProgressoRemessa = null, ordem = "padrao", mensagem = "", tipo = "sucesso", pacientesProtesesRemessa = []) {
   const remessaSelecionada = remessasSelecao.find(
     (item) => Number(item.id) === Number(remessaFiltro)
@@ -11695,25 +11708,17 @@ ${trabalho.remessa_id ? `
 
 <td>
 ${escapeHtml(
-      nomeTipo(
-        trabalho.superior_tipo
-      )
+      nomesTiposMunicipais(trabalho.tipos_superior).join(" · ") || nomeTipo(trabalho.superior_tipo)
     )}
 </td>
 
 <td>
 ${escapeHtml(
-      nomeTipo(
-        trabalho.inferior_tipo
-      )
+      nomesTiposMunicipais(trabalho.tipos_inferior).join(" · ") || nomeTipo(trabalho.inferior_tipo)
     )}
 </td>
 
-<td style="text-align:center;min-width:42px">${indicadorProgressoSetorV3411(trabalho.progresso_cad, "CAD/CAM")}</td>
-<td style="text-align:center;min-width:42px">${indicadorProgressoSetorV3411(trabalho.progresso_fat, "Fatiamento")}</td>
-<td style="text-align:center;min-width:42px">${indicadorProgressoSetorV3411(trabalho.progresso_imp, "Impressão")}</td>
-<td style="text-align:center;min-width:42px">${indicadorProgressoSetorV3411(trabalho.progresso_acb, "Acabamento")}</td>
-
+${celulasConfeccao(trabalho)}
 <td>
 
 <span
@@ -12187,6 +12192,7 @@ ${criar}
 <th title="Fatiamento">FAT</th>
 <th title="Impressão">IMP</th>
 <th title="Acabamento">ACB</th>
+<th title="Maquiagem">MAQ</th>
 <th>Situação</th>
 <th>Comunicação</th>
 <th>Entrega</th>
@@ -12198,7 +12204,7 @@ ${criar}
 
 ${linhas || `
   <tr>
-    <td colspan="13">
+    <td colspan="14">
       Nenhum trabalho encontrado.
     </td>
   </tr>

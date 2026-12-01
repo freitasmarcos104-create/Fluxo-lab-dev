@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import {
-  handleTrabalhosMunicipais, lerTrabalhosMunicipais, listarPecasMunicipais,
+  progressoConfeccao, etapasConfeccao, handleTrabalhosMunicipais, lerTrabalhosMunicipais, listarPecasMunicipais,
   painelPecasMunicipaisDesignadas, renderPecasMunicipais, sqlPecasMunicipaisConcluidas
 } from "../worker/modules/trabalhos-municipais.js";
 import { renderPainelProtesesRemessaV515 } from "../worker/modules/remessas-proteses.js";
@@ -42,6 +42,7 @@ test("somente o ADM libera cada peça, e a remessa aguarda a conclusão de todas
     INSERT INTO usuario_setores VALUES (3, 'DIGITAL', 1), (4, 'DIGITAL', 1);
   `);
   sqlite.exec(readFileSync(new URL("../worker/migrations/0009_trabalhos_municipais.sql", import.meta.url), "utf8"));
+  sqlite.exec(readFileSync(new URL("../worker/migrations/0011_etapas_confeccao.sql", import.meta.url), "utf8"));
   sqlite.exec(`INSERT INTO trabalhos_municipais (trabalho_id, arcada, tipo) VALUES
     (1, 'INFERIOR', 'PLACA_BRUXISMO'), (1, 'INFERIOR', 'PPR'), (1, 'INFERIOR', 'COROA')`);
 
@@ -93,11 +94,26 @@ test("somente o ADM libera cada peça, e a remessa aguarda a conclusão de todas
   assert.equal(await chamar(1, "concluir", 3), 303);
   assert.equal(pronto(), 0);
 
-  for (const [peca, gestor] of [[2, 2], [3, 1]]) {
-    assert.equal(await chamar(peca, "iniciar", gestor), 303);
-    assert.equal(await chamar(peca, "concluir", gestor), 303);
+  for (const [peca, gestor, inicio, total] of [[1,3,1,4],[2,2,0,4],[3,1,0,5]]) {
+    for(let etapa=inicio; etapa<total; etapa++) {
+      assert.equal(pronto(),0);
+      assert.equal(await chamar(peca,"iniciar",gestor,{etapa}),303);
+      if(etapa>0) assert.equal(await chamar(peca,"concluir",gestor,{etapa:etapa-1}),409);
+      assert.equal(await chamar(peca,"concluir",gestor,{etapa}),303);
+    }
   }
   assert.equal(pronto(), 1);
   assert.equal(await painelPecasMunicipaisDesignadas(db, 3, String), "");
   sqlite.close();
+});
+
+test("maquiagem considera apenas coroa e faceta e distingue conclusões antigas",()=>{
+  for(const tipo of ["PT","PPR","PLACA_BRUXISMO"]) assert.equal(etapasConfeccao(tipo).length,4);
+  for(const tipo of ["COROA","FACETA"]) assert.equal(etapasConfeccao(tipo)[4],"Maquiagem");
+  const placa={tipo:"PLACA_BRUXISMO",etapas_feitas:4,concluido_em:"data"};
+  const coroa={tipo:"COROA",etapas_feitas:4,etapa_ativa:1};
+  assert.equal(progressoConfeccao([placa],4,null),null);
+  assert.equal(progressoConfeccao([placa,coroa],3,null),"CONCLUIDO");
+  assert.equal(progressoConfeccao([placa,coroa],4,null),"EM_ANDAMENTO");
+  assert.equal(progressoConfeccao([{...placa,etapas_feitas:0}],0,null),"HISTORICO");
 });
