@@ -232,7 +232,7 @@ test("service worker recebe uma chave de cache nova na V5.15.0", () => {
   const source = "const FLUXO_CACHE='fluxo-lab-v5.9.0';const OLD='fluxo-lab-v5.10.0';const PREV='fluxo-lab-v5.11.0';";
   assert.equal(
     atualizarIdentificacaoVersaoAlmoxarifado(source, "/service-worker.js"),
-    "const FLUXO_CACHE='fluxo-lab-v5.14.0';const OLD='fluxo-lab-v5.14.0';const PREV='fluxo-lab-v5.14.0';"
+    "const FLUXO_CACHE='fluxo-lab-v5.15.0';const OLD='fluxo-lab-v5.15.0';const PREV='fluxo-lab-v5.15.0';"
   );
 });
 
@@ -350,7 +350,7 @@ test("injeta cache novo no service worker sem alterar outros scripts", async () 
     new Response(body, {status:200,headers:{"content-type":"application/javascript; charset=utf-8"}}),
     new Request("https://app.markfree.com.br/service-worker.js")
   );
-  assert.equal(await response.text(), "const FLUXO_CACHE='fluxo-lab-v5.14.0';");
+  assert.equal(await response.text(), "const FLUXO_CACHE='fluxo-lab-v5.15.0';");
 });
 
 
