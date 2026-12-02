@@ -1,7 +1,8 @@
 export async function adicionarControlesTabelas(response) {
   const contentType=response?.headers?.get("content-type")||"";
   if (!response || !contentType.includes("text/html") || response.status<200 || response.status>=300) return response;
-  const html=await response.text();
+  let html=await response.text();
+  html=html.replace(/V5\.\d+\.\d+/g,"V5.15.0");
   if (!html.includes("</body>") || html.includes("data-fluxo-table-collapse")) return new Response(html,{status:response.status,statusText:response.statusText,headers:limparCabecalhos(response.headers)});
   const enhancement=`<style data-fluxo-table-collapse>
     .fluxo-tabela-seta{display:flex;justify-content:flex-end;margin:0 0 6px}
@@ -37,19 +38,20 @@ export async function adicionarControlesTabelas(response) {
     const form=document.createElement("form");form.id=formId;form.method="post";form.action="/arquivos-digitais/apagar-selecionados";
     form.className="fluxo-apagar-lote";
     form.innerHTML='<label><input type="checkbox" data-fluxo-selecionar-todos> Selecionar todos</label><span data-fluxo-contagem>0 pastas selecionadas</span><label>Motivo<input type="text" name="motivo" minlength="5" maxlength="300" required placeholder="Motivo da exclusão"></label><button type="submit">Apagar selecionadas e histórico</button>';
-    form.addEventListener("submit",event=>{const n=form.querySelectorAll('input[name="pacote_id"]:checked').length;if(!n){event.preventDefault();return}if(!confirm('Apagar '+n+' pasta(s), os arquivos físicos e todo o histórico selecionado?'))event.preventDefault()});
+    form.addEventListener("submit",event=>{const n=document.querySelectorAll('input[name="pacote_id"]:checked').length;if(!n){event.preventDefault();return}if(!confirm('Apagar '+n+' pasta(s), os arquivos físicos e todo o histórico selecionado?'))event.preventDefault()});
     const alvo=table.closest(".tabela-wrap")||table;
     alvo.parentNode.insertBefore(form,alvo);
     const caixas=[];
     table.querySelectorAll("tbody tr").forEach(row=>{
       const acao=row.querySelector('form[action^="/pacotes/"][action$="/excluir"]');
       if(!acao)return;
-      const match=acao.getAttribute("action").match(/^\/pacotes\/(\d+)\/excluir$/);
+      const id=acao.getAttribute("action").split("/")[2];
+      if(!/^[0-9]+$/.test(id||""))return;
       if(!match)return;
       const th=table.querySelector("thead tr");if(th&&!th.querySelector("[data-fluxo-selecionar-todos-head]")){
         const celula=document.createElement("th");celula.setAttribute("data-fluxo-selecionar-todos-head","1");celula.textContent="Selecionar";th.insertBefore(celula,th.firstElementChild)
       }
-      const input=document.createElement("input");input.type="checkbox";input.className="fluxo-selecao-pacote";input.name="pacote_id";input.value=match[1];input.setAttribute("form",formId);input.setAttribute("aria-label","Selecionar pasta "+match[1]);
+      const input=document.createElement("input");input.type="checkbox";input.className="fluxo-selecao-pacote";input.name="pacote_id";input.value=id;input.setAttribute("form",formId);input.setAttribute("aria-label","Selecionar pasta "+id);
       input.addEventListener("change",atualizarContagem);caixas.push(input);
       const td=document.createElement("td");td.append(input);row.insertBefore(td,row.firstElementChild)
     });
