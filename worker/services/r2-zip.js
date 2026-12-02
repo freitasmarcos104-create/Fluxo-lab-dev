@@ -79,7 +79,16 @@ export function respostaZipPacoteV321ServiceV50(env, usuario, pacote, arquivos, 
       try{
         const {value,done}=await iterador.next();
         if(done){
-          try{await deps.registrarEventoPacoteV321(env,pacote.id,usuario.id,'DOWNLOAD_COMPLETO',arquivos.length,arquivos.reduce((s,a)=>s+Number(a.tamanho_bytes||0),0),'ZIP completo gerado pelo servidor. O recebimento ainda precisa ser confirmado pelo destino.');}catch(_){ }
+          const total=arquivos.reduce((s,a)=>s+Number(a.tamanho_bytes||0),0);
+          const agora=new Date().toISOString();
+          try{
+            const ja=await env.db.prepare(`SELECT id FROM downloads_pacotes_digitais WHERE pacote_id=? AND usuario_id=? AND tipo_download='PACOTE_COMPLETO' LIMIT 1`).bind(pacote.id,usuario.id).first();
+            if(!ja) await env.db.prepare(`INSERT INTO downloads_pacotes_digitais (pacote_id,usuario_id,tipo_download,quantidade_arquivos,tamanho_total_bytes) VALUES (?,?,'PACOTE_COMPLETO',?,?)`).bind(pacote.id,usuario.id,arquivos.length,total).run();
+            await env.db.prepare(`UPDATE arquivos_pacotes_digitais SET baixado_em=COALESCE(baixado_em,?),baixado_por=COALESCE(baixado_por,?) WHERE pacote_id=? AND status='ATIVO'`).bind(agora,usuario.id,pacote.id).run();
+            await deps.registrarEventoPacoteV321(env,pacote.id,usuario.id,'DOWNLOAD_COMPLETO',arquivos.length,total,'Pasta ZIP concluída; todos os arquivos ativos foram marcados como baixados.');
+          }catch(err){
+            try{await deps.registrarEventoPacoteV321(env,pacote.id,usuario.id,'DOWNLOAD_REGISTRO_FALHOU',arquivos.length,total,String(err?.message||'Falha ao registrar download completo.').slice(0,500));}catch(_){}
+          }
           controller.close(); return;
         }
         controller.enqueue(value);
