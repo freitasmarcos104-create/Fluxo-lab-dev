@@ -120,6 +120,47 @@ export async function handleDigitalPackageRoutesV49(request, env, url, caminho, 
   }
 
 
+  if (metodo === "POST" && caminho === "/arquivos-digitais/apagar-selecionados") {
+    const usuario=await obterUsuarioLogado(request,env);
+    if(!usuario) return redirect("/");
+    if(!usuarioTemAreaDigital(usuario)) return textResponse("Acesso negado à Área Digital.",403);
+    if(!env.STL_BUCKET) return textResponse("R2 indisponível.",500);
+    const form=await request.formData();
+    const ids=[...new Set(form.getAll("pacote_id").map(v=>Number(v)).filter(v=>Number.isSafeInteger(v)&&v>0))];
+    const motivo=String(form.get("motivo")||"").trim().slice(0,300);
+    if(!ids.length) return redirect(anexarMensagemV3171("/arquivos-digitais","erro","Selecione ao menos uma pasta."));
+    if(ids.length>300) return redirect(anexarMensagemV3171("/arquivos-digitais","erro","Selecione até 300 pastas por operação."));
+    if(motivo.length<5) return redirect(anexarMensagemV3171("/arquivos-digitais","erro","Informe um motivo com pelo menos 5 caracteres."));
+    const selecionados=[];
+    for(const id of ids){
+      const pacote=await obterPacoteV321(env,id,usuario.id);
+      if(!pacote||!(await usuarioPodeAcessarPacoteV3171(env,usuario,pacote))) return textResponse("Acesso negado a uma das pastas selecionadas.",403);
+      if(!(await usuarioPodeExcluirPacoteV321(env,usuario,pacote))) return redirect(anexarMensagemV3171("/arquivos-digitais","erro","Uma das pastas ainda não está liberada para exclusão. Nenhuma pasta foi apagada."));
+      const arquivos=await listarArquivosPacoteV321(env,id,false);
+      selecionados.push({pacote,arquivos,total:arquivos.reduce((s,a)=>s+Number(a.tamanho_bytes||0),0)});
+    }
+    const quantidade=selecionados.reduce((s,x)=>s+x.arquivos.length,0);
+    const tamanho=selecionados.reduce((s,x)=>s+x.total,0);
+    for(const x of selecionados) await registrarEventoPacoteV321(env,x.pacote.id,usuario.id,"EXCLUSAO_INICIADA",x.arquivos.length,x.total,motivo);
+    try{
+      await deletarChavesR2V321(env.STL_BUCKET,selecionados.flatMap(x=>x.arquivos.map(a=>a.chave_r2)));
+      const statements=[];
+      for(const x of selecionados){
+        statements.push(env.db.prepare(`UPDATE arquivos_pacotes_digitais SET status='EXCLUIDO',excluido_por=?,excluido_em=CURRENT_TIMESTAMP,motivo_exclusao=? WHERE pacote_id=? AND status!='EXCLUIDO'`).bind(usuario.id,motivo,x.pacote.id));
+        statements.push(env.db.prepare(`UPDATE pacotes_arquivos_digitais SET status='EXCLUIDO',excluido_por=?,excluido_em=CURRENT_TIMESTAMP,motivo_exclusao=? WHERE id=?`).bind(usuario.id,motivo,x.pacote.id));
+      }
+      if(statements.length) await env.db.batch(statements);
+      for(const x of selecionados){
+        await registrarEventoPacoteV321(env,x.pacote.id,usuario.id,"EXCLUSAO_R2_CONCLUIDA",x.arquivos.length,x.total,`${motivo} · ${x.total} bytes liberados.`);
+        await registrarAuditoriaSistemaV31(env,usuario.id,"DIGITAL","EXCLUIR_PACOTE_R2","PACOTE_DIGITAL",x.pacote.id,"status","ATIVO","EXCLUIDO",motivo);
+      }
+      return redirect(anexarMensagemV3171("/arquivos-digitais","ok",`${selecionados.length} pasta(s) apagada(s) e histórico atualizado. ${formatarBytesV32(tamanho)} liberados.`));
+    }catch(err){
+      for(const x of selecionados) try{await registrarEventoPacoteV321(env,x.pacote.id,usuario.id,"EXCLUSAO_FALHOU",x.arquivos.length,x.total,String(err?.message||"Falha R2").slice(0,500));}catch(_){}
+      return redirect(anexarMensagemV3171("/arquivos-digitais","erro","Falha ao apagar as pastas no armazenamento. Verifique o histórico antes de tentar novamente."));
+    }
+  }
+
   if (metodo === "GET" && caminho === "/arquivos-digitais") {
     const usuario=await obterUsuarioLogado(request,env); if(!usuario) return redirect("/");
     if(!usuarioTemAreaDigital(usuario)) return textResponse("Acesso negado à Área Digital.",403);
