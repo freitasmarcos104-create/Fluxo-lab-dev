@@ -2,7 +2,7 @@ export async function adicionarControlesTabelas(response) {
   const contentType=response?.headers?.get("content-type")||"";
   if (!response || !contentType.includes("text/html") || response.status<200 || response.status>=300) return response;
   let html=await response.text();
-  html=html.replace(/V5\.\d+\.\d+/g,"V5.15.2");
+  html=html.replace(/V5\.\d+\.\d+/g,"V5.15.3");
   if (!html.includes("</body>") || html.includes("data-fluxo-table-collapse")) return new Response(html,{status:response.status,statusText:response.statusText,headers:limparCabecalhos(response.headers)});
   const enhancement=`<style data-fluxo-table-collapse>
     .fluxo-tabela-seta{display:flex;justify-content:flex-end;margin:0 0 6px}
@@ -51,82 +51,15 @@ export async function adicionarControlesTabelas(response) {
       const th=table.querySelector("thead tr");if(th&&!th.querySelector("[data-fluxo-selecionar-todos-head]")){
         const celula=document.createElement("th");celula.setAttribute("data-fluxo-selecionar-todos-head","1");celula.textContent="Selecionar";th.insertBefore(celula,th.firstElementChild)
       }
-      const input=document.createElement("input");input.type="checkbox";input.className="fluxo-selecao-pacote";input.name="pacote_id";input.value=id;input.setAttribute("form",formId);input.setAttribute("aria-label","Selecionar pasta "+id);input.disabled=row.dataset.fluxoBaixado!=="1";
+      const input=document.createElement("input");input.type="checkbox";input.className="fluxo-selecao-pacote";input.name="pacote_id";input.value=id;input.setAttribute("form",formId);input.setAttribute("aria-label","Selecionar pasta "+id);
       input.addEventListener("change",atualizarContagem);caixas.push(input);
       const td=document.createElement("td");td.append(input);row.insertBefore(td,row.firstElementChild)
     });
     function atualizarContagem(){form.querySelector("[data-fluxo-contagem]").textContent=caixas.filter(c=>c.checked).length+" pastas selecionadas"}
-    form.querySelector("[data-fluxo-selecionar-todos]").addEventListener("change",event=>{caixas.forEach(c=>{if(!c.disabled)c.checked=event.target.checked});atualizarContagem()});
+    form.querySelector("[data-fluxo-selecionar-todos]").addEventListener("change",event=>{caixas.forEach(c=>c.checked=event.target.checked);atualizarContagem()});
   });};
   if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",setup,{once:true});else setup();
   new MutationObserver(setup).observe(document.documentElement,{childList:true,subtree:true});
-  function marcarLinhaArquivo(row){
-    if(!row)return;
-    const form=row.querySelector("form[data-fluxo-marcar-baixado]");
-    if(form){
-      const id=form.querySelector('[name="arquivo_id"]')?.value||"";
-      const voltar=form.querySelector('[name="voltar"]')?.value||row.dataset.fluxoVoltar||"/arquivos-digitais";
-      form.remove();
-      const chip=document.createElement("span");chip.className="badge ok";chip.dataset.fluxoBaixadoChip="1";chip.style.marginLeft="6px";chip.textContent="Baixado";
-      row.querySelector("[data-fluxo-col-acoes]")?.append(chip);
-      const apagar=document.createElement("form");apagar.method="POST";apagar.action="/arquivos-digitais/apagar";apagar.style.display="inline";apagar.style.marginLeft="6px";
-      apagar.addEventListener("submit",event=>{if(!confirm("Apagar este arquivo e liberar o espaço?"))event.preventDefault()});
-      const campo=document.createElement("input");campo.type="hidden";campo.name="arquivo_id";campo.value=id;
-      const retorno=document.createElement("input");retorno.type="hidden";retorno.name="voltar";retorno.value=voltar;
-      const botao=document.createElement("button");botao.type="submit";botao.className="botao-sec";botao.textContent="Apagar";botao.style.cssText="background:#7a2f2f;border-color:#a34646;color:#fff";
-      apagar.append(campo,retorno,botao);row.querySelector("[data-fluxo-col-acoes]")?.append(apagar);
-    }
-    const status=row.querySelector("[data-fluxo-status-arquivo]");
-    if(status){status.textContent="Baixado";status.className="mini"}
-  }
-  function marcarPacote(id){
-    document.querySelectorAll("tr[data-fluxo-pacote-id]").forEach(row=>{
-      if(row.dataset.fluxoPacoteId!==String(id))return;
-      row.dataset.fluxoBaixado="1";
-      const caixa=row.querySelector(".fluxo-selecao-pacote");if(caixa)caixa.disabled=false;
-      const botao=row.querySelector("[data-fluxo-botao-apagar]");if(botao)botao.disabled=false;
-      const estado=row.querySelector("[data-fluxo-download-status]");if(estado)estado.textContent="Você já baixou";
-    });
-    document.querySelectorAll("tr[data-fluxo-arquivo-pacote]").forEach(row=>{
-      if(row.dataset.fluxoArquivoPacote===String(id))marcarLinhaArquivo(row);
-    });
-  }
-  async function aguardarRegistroDownload(tipo,id,link){
-    if(link.dataset.fluxoMonitorando==="1")return;
-    link.dataset.fluxoMonitorando="1";
-    const chave=tipo==="pacote"?"pacote_id":"arquivo_id";
-    const url="/arquivos-digitais/status-download?"+chave+"="+encodeURIComponent(id);
-    let tentativas=0;
-    const consultar=async()=>{
-      tentativas++;
-      try{
-        const resposta=await fetch(url,{credentials:"same-origin",headers:{"Accept":"application/json"}});
-        const dado=await resposta.json();
-        if(dado.ok&&dado.baixado){if(tipo==="pacote")marcarPacote(id);else{const row=link.closest("tr");marcarLinhaArquivo(row)}return}
-      }catch(_){}
-      if(tentativas<100)setTimeout(consultar,2500);
-      else link.dataset.fluxoMonitorando="0";
-    };
-    setTimeout(consultar,700);
-  }
-  document.addEventListener("click",event=>{
-    const pacote=event.target.closest("[data-fluxo-download-pacote]");
-    if(pacote){aguardarRegistroDownload("pacote",pacote.dataset.fluxoDownloadPacote,pacote);return}
-    const arquivo=event.target.closest("[data-fluxo-download-arquivo]");
-    if(arquivo)aguardarRegistroDownload("arquivo",arquivo.dataset.fluxoDownloadArquivo,arquivo);
-  });
-  document.addEventListener("submit",async event=>{
-    const form=event.target.closest("form[data-fluxo-marcar-baixado]");
-    if(!form)return;
-    event.preventDefault();
-    const botao=form.querySelector("button");if(botao)botao.disabled=true;
-    try{
-      const resposta=await fetch(form.action,{method:"POST",body:new FormData(form),credentials:"same-origin",headers:{"x-fluxo-ajax":"1","Accept":"application/json"}});
-      const dado=await resposta.json();
-      if(!resposta.ok||!dado.ok)throw new Error(dado.mensagem||"Não foi possível registrar o download.");
-      marcarLinhaArquivo(form.closest("tr"));
-    }catch(erro){if(botao)botao.disabled=false;alert(erro.message||"Falha ao marcar como baixado.")}
-  });
   })();
   </script>`;
   return new Response(html.replace("</body>",enhancement+"</body>"),{status:response.status,statusText:response.statusText,headers:limparCabecalhos(response.headers)});

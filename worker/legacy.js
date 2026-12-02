@@ -4144,15 +4144,6 @@ async function handleDigitalPackageRoutesV49(request, env, url, caminho, metodo,
     if (!pacote || !await usuarioPodeAcessarPacoteV31712(env, usuario, pacote)) return textResponse2("Acesso negado.", 403);
     const podeApagar = podeGerenciarAreaV312(usuario, "DIGITAL") || setoresDigitaisUsuarioV3212(usuario).includes(String(pacote.setor_destino)) || Number(arq.enviado_por || 0) === Number(usuario.id);
     if (!podeApagar) return redirect2(anexarMensagemV31712(voltar, "erro", "Somente a gestão, o setor de destino ou quem enviou pode apagar este arquivo."));
-    let baixado = arq.baixado_em || null;
-    if (!baixado) {
-      try {
-        const d = await env.db.prepare(`SELECT 1 AS ok FROM downloads_pacotes_digitais WHERE pacote_id = ? AND tipo_download = 'PACOTE_COMPLETO' LIMIT 1`).bind(arq.pacote_id).first();
-        if (d) baixado = (/* @__PURE__ */ new Date()).toISOString();
-      } catch (_) {
-      }
-    }
-    if (!baixado) return redirect2(anexarMensagemV31712(voltar, "erro", "Só dá para apagar um arquivo depois que alguém baixar."));
     if (env.STL_BUCKET && arq.chave_r2) {
       try {
         await env.STL_BUCKET.delete(String(arq.chave_r2));
@@ -4430,30 +4421,68 @@ async function handleDigitalPackageRoutesV49(request, env, url, caminho, metodo,
       return redirect2(`${urlBasePacoteV31712(pacote)}?erro=${encodeURIComponent(String(err?.message || "Falha ao cancelar pacote."))}`);
     }
   }
-  matchPacoteV321 = caminho.match(/^\/pacotes\/(\d+)\/excluir$/);
-  if (matchPacoteV321 && metodo === 'POST') {
+  if (metodo === "POST" && caminho === "/arquivos-digitais/apagar-selecionados") {
     const usuario = await obterUsuarioLogado2(request, env);
-    if (!usuario) return redirect2('/');
-    if (!env.STL_BUCKET) return textResponse2('R2 indisponível.', 500);
+    if (!usuario) return redirect2("/");
+    if (!usuarioTemAreaDigital2(usuario)) return textResponse2("Acesso negado à Área Digital.", 403);
+    if (!env.STL_BUCKET) return textResponse2("R2 indisponível.", 500);
+    const form = await request.formData();
+    const ids = [...new Set(form.getAll("pacote_id").map((v) => Number(v)).filter((id) => Number.isSafeInteger(id) && id > 0))];
+    if (!ids.length) return redirect2(anexarMensagemV31712("/arquivos-digitais", "erro", "Selecione ao menos uma pasta."));
+    if (ids.length > 300) return redirect2(anexarMensagemV31712("/arquivos-digitais", "erro", "Selecione até 300 pastas por operação."));
+    const selecionados = [];
+    for (const id of ids) {
+      const pacote = await obterPacoteV3212(env, id, usuario.id);
+      if (!pacote || !await usuarioPodeAcessarPacoteV31712(env, usuario, pacote)) return textResponse2("Acesso negado a uma das pastas selecionadas.", 403);
+      if (Number(pacote.excluido || 0) || !await usuarioPodeExcluirPacoteV3212(env, usuario, pacote)) return redirect2(anexarMensagemV31712("/arquivos-digitais", "erro", "Uma das pastas não está disponível para exclusão. Nenhuma pasta foi apagada."));
+      const arquivos = await listarArquivosPacoteV3212(env, id, true);
+      selecionados.push({ pacote, arquivos, total: arquivos.reduce((s, a) => s + Number(a.tamanho_bytes || 0), 0) });
+    }
+    const totalBytes = selecionados.reduce((s, x) => s + x.total, 0);
+    const motivo = "Exclusão em lote confirmada manualmente pelo usuário.";
+    try {
+      await deletarChavesR2V3212(env.STL_BUCKET, selecionados.flatMap((x) => x.arquivos.map((a) => a.chave_r2)));
+      for (let i = 0; i < selecionados.length; i += 50) {
+        const statements = [];
+        for (const x of selecionados.slice(i, i + 50)) {
+          statements.push(env.db.prepare("DELETE FROM downloads_pacotes_digitais WHERE pacote_id=?").bind(x.pacote.id));
+          statements.push(env.db.prepare("DELETE FROM eventos_pacotes_digitais WHERE pacote_id=?").bind(x.pacote.id));
+          statements.push(env.db.prepare("DELETE FROM arquivos_pacotes_digitais WHERE pacote_id=?").bind(x.pacote.id));
+          statements.push(env.db.prepare("DELETE FROM pacotes_arquivos_digitais WHERE id=?").bind(x.pacote.id));
+        }
+        if (statements.length) await env.db.batch(statements);
+      }
+      for (const x of selecionados) try { await registrarAuditoriaSistemaV312(env, usuario.id, "DIGITAL", "APAGAR_PASTA_ARQUIVOS_LOTE", "PACOTE_DIGITAL", x.pacote.id, "status", "ATIVO", "EXCLUIDO", motivo + " · " + x.total + " bytes removidos."); } catch (_) {}
+      return redirect2(anexarMensagemV31712("/arquivos-digitais", "ok", `${selecionados.length} pasta(s) apagada(s) e histórico atualizado. ${formatarBytesV322(totalBytes)} liberados.`));
+    } catch (err) {
+      return redirect2(anexarMensagemV31712("/arquivos-digitais", "erro", "Não foi possível concluir a exclusão em lote. Verifique os arquivos e tente novamente."));
+    }
+  }
+  matchPacoteV321 = caminho.match(/^\/pacotes\/(\d+)\/excluir$/);
+  if (matchPacoteV321 && metodo === "POST") {
+    const usuario = await obterUsuarioLogado2(request, env);
+    if (!usuario) return redirect2("/");
+    if (!env.STL_BUCKET) return textResponse2("R2 indisponível.", 500);
     const pacote = await obterPacoteV3212(env, Number(matchPacoteV321[1]), usuario.id);
-    if (!pacote || !await usuarioPodeAcessarPacoteV31712(env, usuario, pacote)) return textResponse2('Acesso negado.', 403);
-    if (!await usuarioPodeExcluirPacoteV3212(env, usuario, pacote)) return redirect2(urlBasePacoteV31712(pacote) + '?erro=' + encodeURIComponent('Você não tem permissão para apagar esta pasta.'));
+    if (!pacote || !await usuarioPodeAcessarPacoteV31712(env, usuario, pacote)) return textResponse2("Acesso negado.", 403);
     const f = await request.formData();
-    const motivo = String(f.get('motivo') || 'Exclusão solicitada pelo usuário.').trim().slice(0, 300);
+    const voltar = voltarSeguroV31712(f.get("voltar"), urlBasePacoteV31712(pacote));
+    if (!await usuarioPodeExcluirPacoteV3212(env, usuario, pacote)) return redirect2(anexarMensagemV31712(voltar, "erro", "Você não tem permissão para apagar esta pasta."));
+    const motivo = "Exclusão confirmada manualmente pelo usuário.";
     const arquivos = await listarArquivosPacoteV3212(env, pacote.id, true);
     const total = arquivos.reduce((s, a) => s + Number(a.tamanho_bytes || 0), 0);
     try {
       await deletarChavesR2V3212(env.STL_BUCKET, arquivos.map((a) => a.chave_r2));
       await env.db.batch([
-        env.db.prepare('DELETE FROM downloads_pacotes_digitais WHERE pacote_id=?').bind(pacote.id),
-        env.db.prepare('DELETE FROM eventos_pacotes_digitais WHERE pacote_id=?').bind(pacote.id),
-        env.db.prepare('DELETE FROM arquivos_pacotes_digitais WHERE pacote_id=?').bind(pacote.id),
-        env.db.prepare('DELETE FROM pacotes_arquivos_digitais WHERE id=?').bind(pacote.id)
+        env.db.prepare("DELETE FROM downloads_pacotes_digitais WHERE pacote_id=?").bind(pacote.id),
+        env.db.prepare("DELETE FROM eventos_pacotes_digitais WHERE pacote_id=?").bind(pacote.id),
+        env.db.prepare("DELETE FROM arquivos_pacotes_digitais WHERE pacote_id=?").bind(pacote.id),
+        env.db.prepare("DELETE FROM pacotes_arquivos_digitais WHERE id=?").bind(pacote.id)
       ]);
-      try { await registrarAuditoriaSistemaV312(env, usuario.id, 'DIGITAL', 'APAGAR_PASTA_ARQUIVOS', 'PACOTE_DIGITAL', pacote.id, 'status', 'ATIVO', 'EXCLUIDO', motivo + ' · ' + total + ' bytes removidos.'); } catch (_) {}
-      return redirect2(urlBasePacoteV31712(pacote) + '?ok=' + encodeURIComponent('Pasta inteira apagada do R2 e removida do histórico. ' + formatarBytesV322(total) + ' liberados.'));
+      try { await registrarAuditoriaSistemaV312(env, usuario.id, "DIGITAL", "APAGAR_PASTA_ARQUIVOS", "PACOTE_DIGITAL", pacote.id, "status", "ATIVO", "EXCLUIDO", motivo + " · " + total + " bytes removidos."); } catch (_) {}
+      return redirect2(anexarMensagemV31712(voltar, "ok", "Pasta inteira apagada do R2 e removida do histórico. " + formatarBytesV322(total) + " liberados."));
     } catch (err) {
-      return redirect2(urlBasePacoteV31712(pacote) + '?erro=' + encodeURIComponent('Não foi possível concluir a exclusão integral: ' + String(err?.message || 'falha no R2 ou no histórico.')));
+      return redirect2(anexarMensagemV31712(voltar, "erro", "Não foi possível concluir a exclusão integral: " + String(err?.message || "falha no R2 ou no histórico.")));
     }
   }
   return null;
@@ -20540,23 +20569,21 @@ function listaEntregasV315(arquivos, voltar) {
   const linhas = arquivos.map((a) => {
     const destino = String(a.setor_destino || "");
     const prioridade = destino === "IMPRESSAO";
-    const baixado = Boolean(a.baixado_em);
     const nome = String(a.nome_original || a.caminho_relativo || "arquivo");
     const paciente = a.paciente ? `${escapeHtml(a.codigo || "")} · ${escapeHtml(a.paciente)}` : a.pacote_observacao ? escapeHtml(String(a.pacote_observacao).slice(0, 160)) : "Sem paciente";
-    return `<tr data-fluxo-arquivo-pacote="${Number(a.pacote_id)}" data-fluxo-voltar="${escapeHtml(voltar)}">
+    return `<tr>
       <td><strong>${escapeHtml(nome)}</strong><div class="mini">${paciente}</div></td>
       <td><span class="badge neutro">${escapeHtml(rotuloTipoArquivoV315(tipoPorExtensaoV315(a.extensao)))}</span><div class="mini">${escapeHtml(nomeSetorPacoteV321(a.setor_origem))} → ${escapeHtml(nomeSetorPacoteV321(destino))}</div></td>
       <td>${escapeHtml(formatarBytesV32(a.tamanho_bytes))}<div class="mini">${escapeHtml(a.enviado_por_nome || "—")}</div></td>
-      <td>${prioridade ? `<span class="badge alerta">Prioridade Impressão</span>` : `<span class="badge neutro">${escapeHtml(nomeSetorPacoteV321(destino) || "—")}</span>`}<div class="mini" data-fluxo-status-arquivo>${baixado ? "Baixado" : "aguardando download"}</div></td>
-      <td style="white-space:nowrap" data-fluxo-col-acoes>
-        <a class="botao botao-sec" data-fluxo-download-arquivo="${Number(a.id)}" href="/pacotes/${Number(a.pacote_id || 0)}/arquivos/${Number(a.id)}/download">Baixar</a>
-        ${baixado ? `<span class="badge ok" data-fluxo-baixado-chip style="margin-left:6px">Baixado</span>` : `<form method="POST" action="/arquivos-digitais/marcar-baixado" data-fluxo-marcar-baixado="1" style="display:inline;margin-left:6px"><input type="hidden" name="arquivo_id" value="${Number(a.id)}"><input type="hidden" name="voltar" value="${escapeHtml(voltar)}"><button class="botao botao-sec" type="submit">Marcar baixado</button></form>`}
-        ${baixado ? `<form method="POST" action="/arquivos-digitais/apagar" style="display:inline;margin-left:6px" onsubmit="return confirm('Apagar este arquivo e liberar o espaço?');"><input type="hidden" name="arquivo_id" value="${Number(a.id)}"><input type="hidden" name="voltar" value="${escapeHtml(voltar)}"><button class="botao-sec" type="submit" style="background:#7a2f2f;border-color:#a34646;color:#fff">Apagar</button></form>` : ""}
+      <td>${prioridade ? `<span class="badge alerta">Prioridade Impressão</span>` : `<span class="badge neutro">${escapeHtml(nomeSetorPacoteV321(destino) || "—")}</span>`}</td>
+      <td style="white-space:nowrap">
+        <a class="botao botao-sec" href="/pacotes/${Number(a.pacote_id || 0)}/arquivos/${Number(a.id)}/download">Baixar</a>
+        <form method="POST" action="/arquivos-digitais/apagar" style="display:inline;margin-left:6px" onsubmit="return confirm('Confirma que você verificou manualmente o download e quer apagar este arquivo?');"><input type="hidden" name="arquivo_id" value="${Number(a.id)}"><input type="hidden" name="voltar" value="${escapeHtml(voltar)}"><button class="botao-sec" type="submit" style="background:#7a2f2f;border-color:#a34646;color:#fff">Apagar</button></form>
       </td>
     </tr>`;
   }).join("");
   return `<h3 style="margin:22px 0 10px">Entregas de arquivos</h3>
-  <p class="nota">Todo mundo vê e baixa. O selo <strong>Prioridade Impressão</strong> marca o GOO fatiado que a Impressão deve pegar primeiro. Só dá para apagar depois que alguém baixou.</p>
+  <p class="nota">Confira manualmente se os arquivos necessários estão salvos no computador antes de excluí-los. A exclusão não exige marcação de download.</p>
   <div class="tabela-wrap"><table><thead><tr><th>Arquivo</th><th>Tipo / fluxo</th><th>Tamanho / enviado por</th><th>Situação</th><th>Ações</th></tr></thead><tbody>${linhas}</tbody></table></div>`;
 }
 function formularioEnvioV315(usuario, trabalhos, voltar) {
@@ -21680,8 +21707,6 @@ function blocoPacoteV321(usuario, p, arquivos) {
   const pronto = p.status === "ATIVO" && Number(p.pendentes || 0) === 0 && Number(p.total_arquivos || 0) > 0;
   const podeGestao = podeGerenciarAreaV31(usuario, "DIGITAL");
   const destinoMeu = setoresDigitaisUsuarioV321(usuario).includes(String(p.setor_destino));
-  const liberadoMeu = destinoMeu && Number(p.meus_downloads || 0) > 0;
-  const podeConfirmarRecebimento = pronto && destinoMeu && !liberadoMeu;
   const podeExcluirVisual = p.status !== "EXCLUIDO" && (podeGestao || Number(p.criado_por || 0) === Number(usuario.id) || destinoMeu);
   const podeCancelar = p.status === "ATIVO" && Number(p.pendentes || 0) > 0 && usuarioPodeContinuarUploadV321(usuario, p);
   const status = p.status !== "ATIVO" ? p.status : Number(p.pendentes || 0) ? "UPLOAD INCOMPLETO" : "PRONTO";
@@ -21697,14 +21722,13 @@ function blocoPacoteV321(usuario, p, arquivos) {
       <div><span class="mini">Arquivos</span><strong style="display:block">${Number(p.total_arquivos || 0)}</strong></div>
       <div><span class="mini">Tamanho</span><strong style="display:block">${escapeHtml(formatarBytesV32(p.tamanho_total_bytes))}</strong></div>
       <div><span class="mini">Recebimentos confirmados</span><strong style="display:block">${Number(p.downloads_completos || 0)}</strong></div>
-      <div><span class="mini">Exclusão</span><strong style="display:block">${liberadoMeu ? "Recebimento confirmado" : podeGestao ? Number(p.downloads_completos || 0) > 0 ? "Recebimento confirmado pelo destino" : "Aguardando confirmação do destino" : destinoMeu ? "Baixe e confirme o recebimento" : "Somente destino/gestão"}</strong></div>
+      <div><span class="mini">Exclusão</span><strong style="display:block">${podeExcluirVisual ? "Disponível após conferência manual" : "Somente destino/gestão"}</strong></div>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
-      ${pronto ? `<a class="botao" data-fluxo-download-pacote="${p.id}" href="/pacotes/${p.id}/download">⬇ Baixar pasta completa (.zip)</a>` : ""}
-      ${podeConfirmarRecebimento ? `<form method="POST" action="/pacotes/${p.id}/confirmar-recebimento" onsubmit="return confirm('Confirma que a pasta completa foi recebida e conferida no computador de destino? Esta confirmação pode liberar a exclusão do armazenamento.');"><button class="botao-verde">✓ Confirmar recebimento e conferência</button></form>` : ""}
+      ${pronto ? `<a class="botao" href="/pacotes/${p.id}/download">⬇ Baixar pasta completa (.zip)</a>` : ""}
       ${podeCancelar ? `<form method="POST" action="/pacotes/${p.id}/cancelar" onsubmit="return confirm('Cancelar este pacote incompleto e remover arquivos já enviados?');"><button class="botao-sec">Cancelar pacote incompleto</button></form>` : ""}
     </div>
-    ${podeExcluirVisual ? `<details style="margin-top:10px"><summary style="cursor:pointer;font-weight:800;color:#b42318">Apagar pasta inteira</summary><form method="POST" action="/pacotes/${p.id}/excluir" style="margin-top:8px" onsubmit="return confirm('Excluir definitivamente todos os arquivos físicos deste pacote do R2? O histórico também será removido da Caixa de arquivos Digital.');"><input type="hidden" name="voltar" value="/trabalhos/${Number(p.trabalho_id)}/pacotes"><button style="margin-top:6px;background:#b42318" ${Number(p.meus_downloads || 0) > 0 ? "" : "disabled"}>Apagar pasta e histórico</button></form></details>` : ""}
+    ${podeExcluirVisual ? `<details style="margin-top:10px"><summary style="cursor:pointer;font-weight:800;color:#b42318">Apagar pasta inteira</summary><form method="POST" action="/pacotes/${p.id}/excluir" style="margin-top:8px" onsubmit="return confirm('Confirma que você verificou manualmente os arquivos e quer apagar esta pasta e o histórico?');"><input type="hidden" name="voltar" value="/trabalhos/${Number(p.trabalho_id)}/pacotes"><button style="margin-top:6px;background:#b42318" >Apagar pasta e histórico</button></form></details>` : ""}
     <details style="margin-top:10px"><summary style="cursor:pointer;font-weight:700">Ver arquivos da pasta</summary><div class="tabela-wrap" style="margin-top:8px"><table><thead><tr><th>Caminho</th><th>Tamanho</th><th>Status</th><th></th></tr></thead><tbody>${lista || `<tr><td colspan="4">Sem arquivos.</td></tr>`}</tbody></table></div></details>
   </div>`;
 }
@@ -21825,9 +21849,8 @@ function paginaCaixaArquivosV321(usuario, pacotes, mensagem = "", tipo = "sucess
     const paciente = semCadastro ? `<strong>${escapeHtml(nomeLivre)}</strong>` : `<a href="/trabalhos/${Number(p.trabalho_id)}/pacotes"><strong>${escapeHtml(p.paciente)}</strong></a>`;
     const referencia = semCadastro ? "Paciente sem cadastro" : `${escapeHtml(p.codigo || "")} · ${escapeHtml(p.municipio || "")}`;
     const podeApagar = podeGerenciarAreaV31(usuario, 'DIGITAL') || Number(p.criado_por || 0) === Number(usuario.id) || setoresDigitaisUsuarioV321(usuario).includes(String(p.setor_destino));
-    const jaBaixou = Number(p.meus_downloads || 0) > 0;
-    const apagarForm = podeApagar ? `<form method='POST' action='/pacotes/${Number(p.id)}/excluir' onsubmit="return confirm('Apagar esta pasta inteira, os arquivos físicos e todo o histórico da Caixa de arquivos Digital?');"><input type='hidden' name='voltar' value='/arquivos-digitais'><button type='submit' class='botao botao-sec' data-fluxo-botao-apagar ${jaBaixou ? '' : 'disabled'}>Apagar pasta e histórico</button></form>` : '';
-    return `<tr data-fluxo-pacote-id="${Number(p.id)}" data-fluxo-baixado="${jaBaixou ? "1" : "0"}"><td>${paciente}<div class="mini">${referencia}</div></td><td>${escapeHtml(p.nome_pacote)}<div class="mini">${escapeHtml(nomeSetorPacoteV321(p.setor_origem))} → ${escapeHtml(nomeSetorPacoteV321(p.setor_destino))}</div></td><td>${Number(p.total_arquivos || 0)}<div class="mini">${escapeHtml(formatarBytesV32(p.tamanho_total_bytes))}</div></td><td>${escapeHtml(p.criado_por_nome || "—")}<div class="mini">${escapeHtml(formatarData(p.criado_em))}</div></td><td>${p.status !== "ATIVO" ? `<span class="badge neutro">${escapeHtml(p.status)}</span>` : Number(p.pendentes || 0) ? `<span class="badge alerta">Upload incompleto</span>` : `<span class="badge ok">Pronto</span>`}${destinoMeu ? `<div class="mini" ${podeApagar ? "data-fluxo-download-status" : ""}>${jaBaixou ? "Você já baixou" : "Destinado ao seu setor"}</div>` : podeApagar ? `<div class="mini" data-fluxo-download-status>Baixe a pasta para liberar a exclusão.</div>` : ""}</td><td>${pronto ? `<a class="botao botao-sec" data-fluxo-download-pacote="${p.id}" href="/pacotes/${p.id}/download">Baixar pasta</a>` : ""}${apagarForm}</td></tr>`;
+    const apagarForm = podeApagar ? `<form method='POST' action='/pacotes/${Number(p.id)}/excluir' onsubmit="return confirm('Confirma que você verificou manualmente os arquivos e quer apagar esta pasta e o histórico?');"><input type='hidden' name='voltar' value='/arquivos-digitais'><button type='submit' class='botao botao-sec'>Apagar pasta e histórico</button></form>` : '';
+    return `<tr><td>${paciente}<div class="mini">${referencia}</div></td><td>${escapeHtml(p.nome_pacote)}<div class="mini">${escapeHtml(nomeSetorPacoteV321(p.setor_origem))} → ${escapeHtml(nomeSetorPacoteV321(p.setor_destino))}</div></td><td>${Number(p.total_arquivos || 0)}<div class="mini">${escapeHtml(formatarBytesV32(p.tamanho_total_bytes))}</div></td><td>${escapeHtml(p.criado_por_nome || "—")}<div class="mini">${escapeHtml(formatarData(p.criado_em))}</div></td><td>${p.status !== "ATIVO" ? `<span class="badge neutro">${escapeHtml(p.status)}</span>` : Number(p.pendentes || 0) ? `<span class="badge alerta">Upload incompleto</span>` : `<span class="badge ok">Pronto</span>`}${destinoMeu ? `<div class="mini">Destinado ao seu setor</div>` : ""}</td><td>${pronto ? `<a class="botao botao-sec" href="/pacotes/${p.id}/download">Baixar pasta</a>` : ""}${apagarForm}</td></tr>`;
   }).join("");
   return layout(`<div class="cabecalho-pagina"><div><h2>Caixa de arquivos Digital</h2><p class="nota">Pacotes entre CAD/CAM, Fatiamento e gestão. Os mais recentes aparecem primeiro. Todo mundo da área Digital pode enviar e baixar.</p></div><a class="botao botao-sec" href="/digital">← Digital</a></div>${mensagem ? `<div class="${tipo}">${escapeHtml(mensagem)}</div>` : ""}${avisoPrioridade}${formularioEnvio}<div class="tabela-wrap"><table><thead><tr><th>Paciente</th><th>Pacote / fluxo</th><th>Arquivos</th><th>Enviado por</th><th>Status</th><th></th></tr></thead><tbody>${linhas || `<tr><td colspan="6">Nenhum pacote visível para seu setor.</td></tr>`}</tbody></table></div>${listaEntregasV315(arquivosSoltos, "/arquivos-digitais")}`, "Caixa de arquivos", usuario);
 }
