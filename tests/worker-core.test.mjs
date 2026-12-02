@@ -224,11 +224,11 @@ test("interface identifica a versão 5.14.0 nas páginas HTML", () => {
   const html = '<title>Fluxo Lab V5.9.0</title><span>V5.10.0 · V5.11.0 · V5.12.0</span>';
   assert.equal(
     atualizarIdentificacaoVersaoAlmoxarifado(html, "/funcionarios"),
-    '<title>Fluxo Lab V5.14.0</title><span>V5.14.0 · V5.14.0 · V5.14.0</span>'
+    '<title>Fluxo Lab V5.15.0</title><span>V5.15.0 · V5.15.0 · V5.15.0</span>'
   );
 });
 
-test("service worker recebe uma chave de cache nova na V5.14.0", () => {
+test("service worker recebe uma chave de cache nova na V5.15.0", () => {
   const source = "const FLUXO_CACHE='fluxo-lab-v5.9.0';const OLD='fluxo-lab-v5.10.0';const PREV='fluxo-lab-v5.11.0';";
   assert.equal(
     atualizarIdentificacaoVersaoAlmoxarifado(source, "/service-worker.js"),
@@ -243,7 +243,7 @@ test("injeta menu e versão atualizada no HTML servido pelo Worker legado", asyn
     new Request("https://app.markfree.com.br/funcionarios")
   );
   const html = await response.text();
-  assert.match(html, /V5.14.0/);
+  assert.match(html, /V5.15.0/);
   assert.match(html, /href="\/almoxarifado"/);
   assert.equal(response.headers.get("content-length"), null);
 });
