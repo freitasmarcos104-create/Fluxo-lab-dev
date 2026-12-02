@@ -127,15 +127,16 @@ export async function handleDigitalPackageRoutesV49(request, env, url, caminho, 
     if(!env.STL_BUCKET) return textResponse("R2 indisponível.",500);
     const form=await request.formData();
     const ids=[...new Set(form.getAll("pacote_id").map(v=>Number(v)).filter(v=>Number.isSafeInteger(v)&&v>0))];
-    const motivo=String(form.get("motivo")||"").trim().slice(0,300);
     if(!ids.length) return redirect(anexarMensagemV3171("/arquivos-digitais","erro","Selecione ao menos uma pasta."));
     if(ids.length>300) return redirect(anexarMensagemV3171("/arquivos-digitais","erro","Selecione até 300 pastas por operação."));
-    if(motivo.length<5) return redirect(anexarMensagemV3171("/arquivos-digitais","erro","Informe um motivo com pelo menos 5 caracteres."));
+    const motivo="Exclusão em lote pelo usuário após download completo.";
     const selecionados=[];
     for(const id of ids){
       const pacote=await obterPacoteV321(env,id,usuario.id);
       if(!pacote||!(await usuarioPodeAcessarPacoteV3171(env,usuario,pacote))) return textResponse("Acesso negado a uma das pastas selecionadas.",403);
-      if(!(await usuarioPodeExcluirPacoteV321(env,usuario,pacote))) return redirect(anexarMensagemV3171("/arquivos-digitais","erro","Uma das pastas ainda não está liberada para exclusão. Nenhuma pasta foi apagada."));
+      if(!(await usuarioPodeExcluirPacoteV321(env,usuario,pacote))) return redirect(anexarMensagemV3171("/arquivos-digitais","erro","Uma das pastas não está liberada para exclusão. Nenhuma pasta foi apagada."));
+      const download=await env.db.prepare(`SELECT 1 AS ok FROM downloads_pacotes_digitais WHERE pacote_id=? AND usuario_id=? AND tipo_download='PACOTE_COMPLETO' LIMIT 1`).bind(id,usuario.id).first();
+      if(!download) return redirect(anexarMensagemV3171("/arquivos-digitais","erro","Baixe cada pasta selecionada antes de apagar. Nenhuma pasta foi apagada."));
       const arquivos=await listarArquivosPacoteV321(env,id,false);
       selecionados.push({pacote,arquivos,total:arquivos.reduce((s,a)=>s+Number(a.tamanho_bytes||0),0)});
     }
@@ -321,8 +322,10 @@ try{await env.db.prepare(`INSERT INTO downloads_pacotes_digitais (pacote_id,usua
   if(matchPacoteV321 && metodo==="POST"){
     const usuario=await obterUsuarioLogado(request,env); if(!usuario) return redirect("/"); if(!env.STL_BUCKET) return textResponse("R2 indisponível.",500);
     const pacote=await obterPacoteV321(env,Number(matchPacoteV321[1]),usuario.id); if(!pacote||!(await usuarioPodeAcessarPacoteV3171(env,usuario,pacote))) return textResponse("Acesso negado.",403);
-    if(!(await usuarioPodeExcluirPacoteV321(env,usuario,pacote))) return redirect(`${urlBasePacoteV3171(pacote)}?erro=${encodeURIComponent("Exclusão bloqueada: o setor de destino precisa confirmar o recebimento e a conferência da pasta completa.")}`);
-    const f=await request.formData(),motivo=String(f.get("motivo")||"").trim(); if(motivo.length<5) return redirect(`${urlBasePacoteV3171(pacote)}?erro=${encodeURIComponent("Informe o motivo da exclusão.")}`);
+    if(!(await usuarioPodeExcluirPacoteV321(env,usuario,pacote))) return redirect(`${urlBasePacoteV3171(pacote)}?erro=${encodeURIComponent("Você não tem permissão para apagar esta pasta.")}`);
+    const download=await env.db.prepare(`SELECT 1 AS ok FROM downloads_pacotes_digitais WHERE pacote_id=? AND usuario_id=? AND tipo_download='PACOTE_COMPLETO' LIMIT 1`).bind(pacote.id,usuario.id).first();
+    if(!download) return redirect(`${urlBasePacoteV3171(pacote)}?erro=${encodeURIComponent("Baixe a pasta completa antes de apagá-la.")}`);
+    const motivo="Exclusão pelo usuário após download completo.";
     const arquivos=await listarArquivosPacoteV321(env,pacote.id,false),total=arquivos.reduce((s,a)=>s+Number(a.tamanho_bytes||0),0); await registrarEventoPacoteV321(env,pacote.id,usuario.id,"EXCLUSAO_INICIADA",arquivos.length,total,motivo);
     try{await deletarChavesR2V321(env.STL_BUCKET,arquivos.map(a=>a.chave_r2));await env.db.prepare(`UPDATE arquivos_pacotes_digitais SET status='EXCLUIDO',excluido_por=?,excluido_em=CURRENT_TIMESTAMP,motivo_exclusao=? WHERE pacote_id=? AND status!='EXCLUIDO'`).bind(usuario.id,motivo,pacote.id).run();await env.db.prepare(`UPDATE pacotes_arquivos_digitais SET status='EXCLUIDO',excluido_por=?,excluido_em=CURRENT_TIMESTAMP,motivo_exclusao=? WHERE id=?`).bind(usuario.id,motivo,pacote.id).run();await registrarEventoPacoteV321(env,pacote.id,usuario.id,"EXCLUSAO_R2_CONCLUIDA",arquivos.length,total,`${motivo} · ${total} bytes liberados.`);await registrarAuditoriaSistemaV31(env,usuario.id,"DIGITAL","EXCLUIR_PACOTE_R2","PACOTE_DIGITAL",pacote.id,"status","ATIVO","EXCLUIDO",motivo);return redirect(`${urlBasePacoteV3171(pacote)}?ok=${encodeURIComponent(`Pacote excluído do armazenamento. ${formatarBytesV32(total)} liberados.`)}`);}catch(err){await registrarEventoPacoteV321(env,pacote.id,usuario.id,"EXCLUSAO_FALHOU",arquivos.length,total,String(err?.message||"Falha R2").slice(0,500));return redirect(`${urlBasePacoteV3171(pacote)}?erro=${encodeURIComponent("Falha ao excluir arquivos físicos do R2. Nenhum histórico foi apagado.")}`);}
   }

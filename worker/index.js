@@ -1,4 +1,4 @@
-// FLUXO LAB V5.15.0 — ponto de entrada único
+// FLUXO LAB V5.15.1 — ponto de entrada único
 // O Worker legado continua responsável por toda a aplicação existente.
 // O Almoxarifado é interceptado aqui e compartilha autenticação, D1 e deploy oficiais.
 import legado from "./legacy.js";
@@ -79,7 +79,7 @@ export default {
 async function atualizarVersaoServiceWorker(response) {
   const type=response?.headers?.get("content-type")||"";
   if(!response || !type.includes("javascript")) return response;
-  const body=(await response.text()).replace(/fluxo-lab-v[0-9]+\.[0-9]+\.[0-9]+/g,"fluxo-lab-v5.15.0");
+  const body=(await response.text()).replace(/fluxo-lab-v[0-9]+\.[0-9]+\.[0-9]+/g,"fluxo-lab-v5.15.1");
   const headers=new Headers(response.headers);
   for(const name of ["content-length","content-encoding","etag"]) headers.delete(name);
   return new Response(body,{status:response.status,statusText:response.statusText,headers});
