@@ -2,6 +2,25 @@
 // Upload de arquivos soltos e pastas, multipart, downloads, ZIP, confirmação, cancelamento e exclusão.
 // Bloco original preservado: limites, validações, permissões, SQL, eventos e operações R2.
 
+async function sincronizarDownloadsZipLegadosV50(env, usuario, pacotes) {
+  try {
+    const eventos=await env.db.prepare(`SELECT DISTINCT pacote_id FROM eventos_pacotes_digitais WHERE usuario_id=? AND evento='DOWNLOAD_COMPLETO'`).bind(usuario.id).all();
+    const ids=new Set((eventos.results||[]).map(x=>Number(x.pacote_id)));
+    const pendentes=(pacotes||[]).filter(p=>ids.has(Number(p.id))&&Number(p.meus_downloads||0)===0);
+    for(let inicio=0;inicio<pendentes.length;inicio+=50){
+      const lote=pendentes.slice(inicio,inicio+50),agora=new Date().toISOString(),statements=[];
+      for(const p of lote){
+        const arquivos=Number(p.total_arquivos||0),tamanho=Number(p.tamanho_total_bytes||0);
+        statements.push(env.db.prepare(`INSERT INTO downloads_pacotes_digitais (pacote_id,usuario_id,tipo_download,quantidade_arquivos,tamanho_total_bytes) SELECT ?,?,'PACOTE_COMPLETO',?,? WHERE NOT EXISTS (SELECT 1 FROM downloads_pacotes_digitais WHERE pacote_id=? AND usuario_id=? AND tipo_download='PACOTE_COMPLETO')`).bind(p.id,usuario.id,arquivos,tamanho,p.id,usuario.id));
+        statements.push(env.db.prepare(`UPDATE arquivos_pacotes_digitais SET baixado_em=COALESCE(baixado_em,?),baixado_por=COALESCE(baixado_por,?) WHERE pacote_id=? AND status='ATIVO'`).bind(agora,usuario.id,p.id));
+        p.meus_downloads=1;
+        p.downloads_completos=Number(p.downloads_completos||0)+1;
+      }
+      await env.db.batch(statements);
+    }
+  } catch (_) {}
+}
+
 export async function handleDigitalPackageRoutesV49(request, env, url, caminho, metodo, deps) {
   const { PACOTE_EXTENSOES_V321, anexarMensagemV3171, avisoPrioridadeV315, cabecalhosSegurancaV30, caminhoRelativoSeguroV321, confirmarRecebimentoPacoteV344, deletarChavesR2V321, extensaoArquivoV321, formatarBytesV32, formularioEnvioV315, htmlResponse, jsonResponseV32, listarArquivosPacoteV321, listarEntregasV315, listarPacotesTrabalhoV321, listarPacotesVisiveisV321, mimeArquivoV321, nomePacoteSeguroV321, obterPacoteV321, obterTrabalho, obterUsuarioLogado, paginaCaixaArquivosV321, paginaPacotesTrabalhoV321, pendentesImpressaoV315, podeGerenciarAreaV31, redirect, registrarAuditoriaSistemaV31, registrarEventoPacoteV321, respostaZipPacoteV321, resumoArmazenamentoStlV32, rotuloTipoArquivoV315, setoresDigitaisUsuarioV321, textResponse, urlBasePacoteV3171, usuarioPodeAcessarPacoteV3171, usuarioPodeAcessarUploadPacoteV3171, usuarioPodeCriarFluxoV321, usuarioPodeExcluirPacoteV321, usuarioPodeVerPacoteV321, usuarioPodeVerTrabalhoDigitalV345, usuarioTemAreaDigital, voltarSeguroV3171 } = deps;
 
@@ -85,7 +104,7 @@ export async function handleDigitalPackageRoutesV49(request, env, url, caminho, 
     try {
       await env.db.prepare(`UPDATE arquivos_pacotes_digitais SET baixado_em = COALESCE(baixado_em, ?), baixado_por = COALESCE(baixado_por, ?) WHERE id = ?`).bind(new Date().toISOString(), usuario.id, id).run();
     } catch (erro) { if (!/no such column/i.test(String(erro?.message||erro))) throw erro; }
-    return redirect(voltar);
+    return request.headers.get("x-fluxo-ajax")==="1" ? jsonResponseV32({ok:true}) : redirect(voltar);
   }
 
   if (metodo === "POST" && caminho === "/arquivos-digitais/apagar") {
@@ -166,6 +185,7 @@ export async function handleDigitalPackageRoutesV49(request, env, url, caminho, 
     const usuario=await obterUsuarioLogado(request,env); if(!usuario) return redirect("/");
     if(!usuarioTemAreaDigital(usuario)) return textResponse("Acesso negado à Área Digital.",403);
     const pacotes=await listarPacotesVisiveisV321(env,usuario);
+    await sincronizarDownloadsZipLegadosV50(env,usuario,pacotes);
     return htmlResponse(paginaCaixaArquivosV321(usuario,pacotes,url.searchParams.get("ok")||url.searchParams.get("erro")||"",url.searchParams.get("erro")?"erro":"sucesso",avisoPrioridadeV315(await pendentesImpressaoV315(env)),usuarioTemAreaDigital(usuario)?formularioEnvioV315(usuario, [], "/arquivos-digitais"):"",(await listarEntregasV315(env)).filter(a=>!a.trabalho_id||usuarioPodeVerPacoteV321(usuario,a))));
   }
 
@@ -176,6 +196,7 @@ export async function handleDigitalPackageRoutesV49(request, env, url, caminho, 
     const trabalhoId=Number(matchPacoteV321[1]); const trabalho=await obterTrabalho(env,trabalhoId);
     if(!trabalho || !(await usuarioPodeVerTrabalhoDigitalV345(env,usuario,trabalhoId))) return textResponse("Trabalho não encontrado.",404);
     const pacotes=await listarPacotesTrabalhoV321(env,trabalhoId,usuario.id);
+    await sincronizarDownloadsZipLegadosV50(env,usuario,pacotes);
     const arquivosPorPacote=new Map();
     await Promise.all(pacotes.map(async p=>arquivosPorPacote.set(Number(p.id),await listarArquivosPacoteV321(env,p.id,true))));
     return htmlResponse(paginaPacotesTrabalhoV321(usuario,trabalho,pacotes,arquivosPorPacote,await resumoArmazenamentoStlV32(env),url.searchParams.get("ok")||url.searchParams.get("erro")||"",url.searchParams.get("erro")?"erro":"sucesso"));
@@ -294,6 +315,25 @@ try{await env.db.prepare(`INSERT INTO downloads_pacotes_digitais (pacote_id,usua
     const h=new Headers(cabecalhosSegurancaV30(arquivo.mime_type||"application/octet-stream")); const nome=String(arquivo.nome_original||"arquivo").replace(/[\r\n]/g," ").slice(0,180); h.set("Content-Disposition",`attachment; filename="arquivo"; filename*=UTF-8''${encodeURIComponent(nome)}`); h.set("Cache-Control","no-store"); return new Response(obj.body,{headers:h});
   }
 
+  if(metodo==="GET" && caminho==="/arquivos-digitais/status-download"){
+    const usuario=await obterUsuarioLogado(request,env); if(!usuario) return jsonResponseV32({ok:false,mensagem:"Sessão expirada."},401);
+    if(!usuarioTemAreaDigital(usuario)) return jsonResponseV32({ok:false,mensagem:"Acesso negado."},403);
+    const pacoteId=Number(url.searchParams.get("pacote_id")||0),arquivoId=Number(url.searchParams.get("arquivo_id")||0);
+    if(pacoteId>0){
+      const pacote=await obterPacoteV321(env,pacoteId,usuario.id);
+      if(!pacote||!(await usuarioPodeAcessarPacoteV3171(env,usuario,pacote))) return jsonResponseV32({ok:false,mensagem:"Acesso negado."},403);
+      const d=await env.db.prepare(`SELECT 1 AS ok FROM downloads_pacotes_digitais WHERE pacote_id=? AND usuario_id=? AND tipo_download='PACOTE_COMPLETO' LIMIT 1`).bind(pacoteId,usuario.id).first();
+      return jsonResponseV32({ok:true,baixado:Boolean(d)});
+    }
+    if(arquivoId>0){
+      const arquivo=await env.db.prepare(`SELECT id,pacote_id,baixado_em FROM arquivos_pacotes_digitais WHERE id=? AND status='ATIVO' LIMIT 1`).bind(arquivoId).first();
+      const pacote=arquivo?await obterPacoteV321(env,Number(arquivo.pacote_id),usuario.id):null;
+      if(!arquivo||!pacote||!(await usuarioPodeAcessarPacoteV3171(env,usuario,pacote))) return jsonResponseV32({ok:false,mensagem:"Arquivo não encontrado."},404);
+      return jsonResponseV32({ok:true,baixado:Boolean(arquivo.baixado_em)});
+    }
+    return jsonResponseV32({ok:false,mensagem:"Informe a pasta ou o arquivo."},400);
+  }
+
   matchPacoteV321=caminho.match(/^\/pacotes\/(\d+)\/download$/);
   if(matchPacoteV321 && metodo==="GET"){
     const usuario=await obterUsuarioLogado(request,env); if(!usuario) return redirect("/"); if(!env.STL_BUCKET) return textResponse("R2 indisponível.",500);
@@ -322,12 +362,13 @@ try{await env.db.prepare(`INSERT INTO downloads_pacotes_digitais (pacote_id,usua
   if(matchPacoteV321 && metodo==="POST"){
     const usuario=await obterUsuarioLogado(request,env); if(!usuario) return redirect("/"); if(!env.STL_BUCKET) return textResponse("R2 indisponível.",500);
     const pacote=await obterPacoteV321(env,Number(matchPacoteV321[1]),usuario.id); if(!pacote||!(await usuarioPodeAcessarPacoteV3171(env,usuario,pacote))) return textResponse("Acesso negado.",403);
-    if(!(await usuarioPodeExcluirPacoteV321(env,usuario,pacote))) return redirect(`${urlBasePacoteV3171(pacote)}?erro=${encodeURIComponent("Você não tem permissão para apagar esta pasta.")}`);
+    const f=await request.formData(),voltar=voltarSeguroV3171(f.get("voltar"),urlBasePacoteV3171(pacote));
+    if(!(await usuarioPodeExcluirPacoteV321(env,usuario,pacote))) return redirect(anexarMensagemV3171(voltar,"erro","Você não tem permissão para apagar esta pasta."));
     const download=await env.db.prepare(`SELECT 1 AS ok FROM downloads_pacotes_digitais WHERE pacote_id=? AND usuario_id=? AND tipo_download='PACOTE_COMPLETO' LIMIT 1`).bind(pacote.id,usuario.id).first();
-    if(!download) return redirect(`${urlBasePacoteV3171(pacote)}?erro=${encodeURIComponent("Baixe a pasta completa antes de apagá-la.")}`);
+    if(!download) return redirect(anexarMensagemV3171(voltar,"erro","Baixe a pasta completa antes de apagá-la."));
     const motivo="Exclusão pelo usuário após download completo.";
     const arquivos=await listarArquivosPacoteV321(env,pacote.id,false),total=arquivos.reduce((s,a)=>s+Number(a.tamanho_bytes||0),0); await registrarEventoPacoteV321(env,pacote.id,usuario.id,"EXCLUSAO_INICIADA",arquivos.length,total,motivo);
-    try{await deletarChavesR2V321(env.STL_BUCKET,arquivos.map(a=>a.chave_r2));await env.db.prepare(`UPDATE arquivos_pacotes_digitais SET status='EXCLUIDO',excluido_por=?,excluido_em=CURRENT_TIMESTAMP,motivo_exclusao=? WHERE pacote_id=? AND status!='EXCLUIDO'`).bind(usuario.id,motivo,pacote.id).run();await env.db.prepare(`UPDATE pacotes_arquivos_digitais SET status='EXCLUIDO',excluido_por=?,excluido_em=CURRENT_TIMESTAMP,motivo_exclusao=? WHERE id=?`).bind(usuario.id,motivo,pacote.id).run();await registrarEventoPacoteV321(env,pacote.id,usuario.id,"EXCLUSAO_R2_CONCLUIDA",arquivos.length,total,`${motivo} · ${total} bytes liberados.`);await registrarAuditoriaSistemaV31(env,usuario.id,"DIGITAL","EXCLUIR_PACOTE_R2","PACOTE_DIGITAL",pacote.id,"status","ATIVO","EXCLUIDO",motivo);return redirect(`${urlBasePacoteV3171(pacote)}?ok=${encodeURIComponent(`Pacote excluído do armazenamento. ${formatarBytesV32(total)} liberados.`)}`);}catch(err){await registrarEventoPacoteV321(env,pacote.id,usuario.id,"EXCLUSAO_FALHOU",arquivos.length,total,String(err?.message||"Falha R2").slice(0,500));return redirect(`${urlBasePacoteV3171(pacote)}?erro=${encodeURIComponent("Falha ao excluir arquivos físicos do R2. Nenhum histórico foi apagado.")}`);}
+    try{await deletarChavesR2V321(env.STL_BUCKET,arquivos.map(a=>a.chave_r2));await env.db.prepare(`UPDATE arquivos_pacotes_digitais SET status='EXCLUIDO',excluido_por=?,excluido_em=CURRENT_TIMESTAMP,motivo_exclusao=? WHERE pacote_id=? AND status!='EXCLUIDO'`).bind(usuario.id,motivo,pacote.id).run();await env.db.prepare(`UPDATE pacotes_arquivos_digitais SET status='EXCLUIDO',excluido_por=?,excluido_em=CURRENT_TIMESTAMP,motivo_exclusao=? WHERE id=?`).bind(usuario.id,motivo,pacote.id).run();await registrarEventoPacoteV321(env,pacote.id,usuario.id,"EXCLUSAO_R2_CONCLUIDA",arquivos.length,total,`${motivo} · ${total} bytes liberados.`);await registrarAuditoriaSistemaV31(env,usuario.id,"DIGITAL","EXCLUIR_PACOTE_R2","PACOTE_DIGITAL",pacote.id,"status","ATIVO","EXCLUIDO",motivo);return redirect(anexarMensagemV3171(voltar,"ok",`Pasta apagada e histórico atualizado. ${formatarBytesV32(total)} liberados.`));}catch(err){await registrarEventoPacoteV321(env,pacote.id,usuario.id,"EXCLUSAO_FALHOU",arquivos.length,total,String(err?.message||"Falha R2").slice(0,500));return redirect(anexarMensagemV3171(voltar,"erro","Falha ao excluir arquivos físicos do R2. Nenhum histórico foi apagado."));}
   }
 
 

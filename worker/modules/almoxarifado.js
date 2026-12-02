@@ -1045,22 +1045,24 @@ export function atualizarIdentificacaoVersaoAlmoxarifado(conteudo, pathname) {
   const texto = String(conteudo ?? "");
   if (pathname === "/service-worker.js") {
     return texto
-      .replaceAll("fluxo-lab-v5.9.0", "fluxo-lab-v5.15.1")
-      .replaceAll("fluxo-lab-v5.10.0", "fluxo-lab-v5.15.1")
-      .replaceAll("fluxo-lab-v5.11.0", "fluxo-lab-v5.15.1")
-      .replaceAll("fluxo-lab-v5.12.0", "fluxo-lab-v5.15.1")
-      .replaceAll("fluxo-lab-v5.13.0", "fluxo-lab-v5.15.1")
-      .replaceAll("fluxo-lab-v5.13.1", "fluxo-lab-v5.15.1")
-      .replaceAll("fluxo-lab-v5.15.0", "fluxo-lab-v5.15.1");
+      .replaceAll("fluxo-lab-v5.9.0", "fluxo-lab-v5.15.2")
+      .replaceAll("fluxo-lab-v5.10.0", "fluxo-lab-v5.15.2")
+      .replaceAll("fluxo-lab-v5.11.0", "fluxo-lab-v5.15.2")
+      .replaceAll("fluxo-lab-v5.12.0", "fluxo-lab-v5.15.2")
+      .replaceAll("fluxo-lab-v5.13.0", "fluxo-lab-v5.15.2")
+      .replaceAll("fluxo-lab-v5.13.1", "fluxo-lab-v5.15.2")
+      .replaceAll("fluxo-lab-v5.15.0", "fluxo-lab-v5.15.2")
+      .replaceAll("fluxo-lab-v5.15.1", "fluxo-lab-v5.15.2");
   }
   return texto
-    .replaceAll("V5.9.0", "V5.15.1")
-    .replaceAll("V5.10.0", "V5.15.1")
-    .replaceAll("V5.11.0", "V5.15.1")
-    .replaceAll("V5.12.0", "V5.15.1")
-    .replaceAll("V5.13.0", "V5.15.1")
-    .replaceAll("V5.13.1", "V5.15.1")
-    .replaceAll("V5.15.0", "V5.15.1");
+    .replaceAll("V5.9.0", "V5.15.2")
+    .replaceAll("V5.10.0", "V5.15.2")
+    .replaceAll("V5.11.0", "V5.15.2")
+    .replaceAll("V5.12.0", "V5.15.2")
+    .replaceAll("V5.13.0", "V5.15.2")
+    .replaceAll("V5.13.1", "V5.15.2")
+    .replaceAll("V5.15.0", "V5.15.2")
+    .replaceAll("V5.15.1", "V5.15.2");
 }
 
 
