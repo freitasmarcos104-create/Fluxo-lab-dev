@@ -11,9 +11,9 @@ export function dataValida(s){return /^\d{4}-\d{2}-\d{2}$/.test(s)&&!isNaN(Date.
 export function somarDia(s,n){const d=new Date(s+"T00:00:00Z");d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);}
 export function permissoesCronograma(u){
  const perfil=u?.perfil, areas=String(u?.areas_v31||"").split("|");
- const digital=areas.includes("DIGITAL")||(!u?.areas_v31&&["DIGITAL","AMBOS"].includes(String(u?.area_producao||"DIGITAL").toUpperCase()));
+ const digital=areas.includes("DIGITAL")||(!u?.areas_v31&&["DIGITAL","AMBOS"].includes(String(u?.area_producao|| (perfil==="FUNCIONARIO"?"DIGITAL":"")).toUpperCase()));
  const gestao=["ADMINISTRADOR","COORDENADOR"].includes(perfil)||(perfil==="GERENCIA"&&digital);
- return {ler:gestao||perfil==="FUNCIONARIO"||perfil==="CADASTRO",editar:gestao,producao:gestao||(perfil==="FUNCIONARIO"&&digital)};
+ return {ler:gestao||perfil==="FUNCIONARIO"||perfil==="CADASTRO",editar:gestao,producao:gestao};
 }
 export function periodo(data,modo){
  const inicioMes=data.slice(0,7)+"-01",d=new Date(inicioMes+"T00:00:00Z");d.setUTCMonth(d.getUTCMonth()+1);
@@ -22,7 +22,7 @@ export function periodo(data,modo){
  return {inicio:inicioMes,fim:fimMes,anterior:somarDia(inicioMes,-1).slice(0,7)+"-01",proximo:somarDia(fimMes,1)};
 }
 export function situacao(e,atual=hoje()){
- if(!e.remessa_id)return e.reagendado?"Reagendado":"Programado";
+ if(!e.remessa_id)return e.tipo==="ENTREGA"&&e.data<atual?"Atrasado":e.reagendado?"Reagendado":"Programado";
  if(e.data_entrega_real||e.data_finalizacao||(Number(e.total)>0&&Number(e.prontos)===Number(e.total)))return "Concluído";
  if((e.data_prevista_entrega&&e.data_prevista_entrega.slice(0,10)<atual)||(e.tipo==="ENTREGA"&&e.data<atual))return "Atrasado";
  return Number(e.total)>0?"Em produção":"Recebido";
@@ -107,7 +107,7 @@ export async function handleCronograma(request,env,url,usuario){
  const modo=["mensal","semanal","lista"].includes(url.searchParams.get("modo"))?url.searchParams.get("modo"):"mensal";
  const municipio=url.searchParams.get("municipio")||"",dentista=url.searchParams.get("dentista")||"",periodoAtual=periodo(data,modo);
  const municipios=await rows(db,municipiosSql),dentistas=await rows(db,"SELECT * FROM cronograma_dentistas ORDER BY nome");
- const remessas=p.editar?await rows(db,"SELECT id,municipio,numero,data_recebimento FROM remessas ORDER BY data_recebimento DESC,id DESC LIMIT 1000"):[];
+ const remessas=p.editar?await rows(db,"SELECT id,municipio,numero,data_recebimento FROM remessas ORDER BY data_recebimento DESC,id DESC"):[];
  const eventos=await rows(db,`SELECT c.*,d.nome AS dentista,d.cor,r.data_finalizacao,r.data_entrega_real,r.data_prevista_entrega,
  EXISTS(SELECT 1 FROM cronograma_historico ch WHERE ch.evento_id=c.id AND ch.acao='REAGENDADO') AS reagendado,
  (SELECT COUNT(*) FROM trabalhos t WHERE t.remessa_id=r.id AND t.excluido=0) AS total,
@@ -121,7 +121,7 @@ export async function handleCronograma(request,env,url,usuario){
  const renderEvento=e=>'<a class="cr-evento" style="border-left-color:'+cor(e.cor)+'" href="'+h(base+"&evento="+e.id)+'"><strong>'+h(e.municipio)+'</strong><small>'+h(e.dentista)+' · '+h(tipos[e.tipo])+'</small><small>'+ (e.quantidade===null?"Quantidade não informada":h(e.quantidade)+" "+h(e.unidade==="NAO_DEFINIDA"?"(unidade não definida)":unidades[e.unidade]))+'</small><small class="cr-status">'+h(p.producao?situacao(e):e.reagendado?"Reagendado":"Programado")+'</small></a>';
  const dias=[];let ini=periodoAtual.inicio,fim=periodoAtual.fim;
  if(modo==="mensal"){ini=somarDia(ini,-((new Date(ini+"T00:00:00Z").getUTCDay()+6)%7));fim=somarDia(fim,(7-new Date(fim+"T00:00:00Z").getUTCDay())%7);}
- for(let d=ini;d<=fim;d=somarDia(d,1)){const es=eventos.filter(e=>e.data===d);const dia=new Date(d+"T00:00:00Z").getUTCDay();dias.push('<div class="cr-dia" style="'+(d===hoje()?"outline:2px solid #0d9488":"")+'"><strong>'+rotuloData(d)+(modo==="semanal"?" · "+["Dom","Seg","Ter","Qua","Qui","Sex","Sáb"][dia]:"")+'</strong>'+es.map(renderEvento).join("")+(p.editar?'<div class="cr-no-print"><a href="'+h(link(d,modo))+'#cr-adicionar">+ Adicionar</a></div>':"")+'</div>');}
+ for(let d=ini;d<=fim;d=somarDia(d,1)){const es=eventos.filter(e=>e.data===d);const soma=Object.entries(unidades).map(([u,l])=>{const a=es.filter(e=>e.unidade===u&&e.quantidade!==null);return a.length?a.reduce((n,e)=>n+Number(e.quantidade),0)+" "+l.toLowerCase():"";}).filter(Boolean).join(" · ");const dia=new Date(d+"T00:00:00Z").getUTCDay();dias.push('<div class="cr-dia" style="'+(d===hoje()?"outline:2px solid #0d9488":"")+'"><strong>'+rotuloData(d)+(modo==="semanal"?" · "+["Dom","Seg","Ter","Qua","Qui","Sex","Sáb"][dia]:"")+'</strong>'+(soma?'<small style="display:block">'+h(soma)+'</small>':"")+es.map(renderEvento).join("")+(p.editar?'<div class="cr-no-print"><a href="'+h(link(d,modo))+'#cr-adicionar">+ Adicionar</a></div>':"")+'</div>');}
  let painel=modo==="lista"?'<div class="tabela-wrap"><table><thead><tr><th>Data</th><th>Programação</th></tr></thead><tbody>'+eventos.map(e=>'<tr><td>'+rotuloData(e.data)+'</td><td>'+renderEvento(e)+'</td></tr>').join("")+'</tbody></table></div>':modo==="semanal"?'<div class="cr-semana">'+dias.join("")+'</div>':'<div class="cr-scroll"><div class="cr-grid">'+["Seg","Ter","Qua","Qui","Sex","Sáb","Dom"].map(d=>'<strong>'+d+'</strong>').join("")+dias.join("")+'</div></div>';
  let ficha="";
  if(detalhe){
