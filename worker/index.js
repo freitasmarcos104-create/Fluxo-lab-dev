@@ -5,6 +5,7 @@ import legado from "./legacy.js";
 import { handleAlmoxarifado, handleEstoqueImpressao, integrarTelaAlmoxarifado, adaptarMeuEspacoAlmoxarife, injetarLinkAlmoxarifado, injetarGestaoEquipeAlmoxarifado, ehFuncionarioAlmoxarifado, deveBloquearRotaAlmoxarife } from "./modules/almoxarifado.js";
 import { obterUsuarioLogado } from "./core/auth.js";
 import { adicionarControlesTabelas } from "./modules/table-collapse.js";
+import { ROTA as ROTA_CRONOGRAMA, handleCronograma, integrarCronograma } from "./modules/cronograma-municipios.js";
 
 export default {
   ...legado,
@@ -68,11 +69,20 @@ export default {
       });
     }
 
+    if (url.pathname === ROTA_CRONOGRAMA) {
+      const resposta = await handleCronograma(request, env, url, usuario);
+      if (resposta.status !== 200 || !resposta.headers.get("content-type")?.includes("text/html")) return resposta;
+      const shellRequest = new Request(new URL("/meu-perfil", request.url), {method:"GET",headers:request.headers});
+      const shell = await injetarLinkAlmoxarifado(await legado.fetch(shellRequest, env, ctx), shellRequest, env);
+      return integrarCronograma(shell, usuario, {conteudo:await resposta.text(),ativo:true});
+    }
+
     const response = await legado.fetch(request, env, ctx);
     if (url.pathname === "/service-worker.js") return atualizarVersaoServiceWorker(response);
     const espacoColaborador = await adaptarMeuEspacoAlmoxarife(response, request, env);
     const comNavegacao = await injetarLinkAlmoxarifado(espacoColaborador, request, env);
-    return adicionarControlesTabelas(await injetarGestaoEquipeAlmoxarifado(comNavegacao, request, env));
+    const comEquipe = await injetarGestaoEquipeAlmoxarifado(comNavegacao, request, env);
+    return adicionarControlesTabelas(almoxarife || request.method !== "GET" ? comEquipe : await integrarCronograma(comEquipe, usuario));
   }
 };
 
