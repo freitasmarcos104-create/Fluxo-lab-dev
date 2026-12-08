@@ -6,9 +6,58 @@ const PAGE_STYLE = `
 .fia-card{background:linear-gradient(145deg,var(--fia-panel),#101d2d);border:1px solid var(--fia-border);border-radius:18px;padding:20px;margin:16px 0;box-shadow:0 14px 32px #03091433}.fia-card h2{margin:0 0 6px;font-size:1.12rem;color:var(--fia-text)}.fia-card-intro{margin:0 0 16px;color:var(--fia-muted);font-size:.9rem;line-height:1.5}.fia-search-grid{display:grid;grid-template-columns:minmax(220px,1fr) minmax(190px,.65fr);gap:14px;align-items:end}.fia-field label{display:block;font-size:.82rem;color:#c6d3df;font-weight:700;margin-bottom:7px}.fia-field input,.fia-field select{width:100%;min-height:44px;border-radius:10px;border:1px solid #3b526b;background:#101c2a;color:var(--fia-text);padding:10px 12px;font:inherit}.fia-field input:focus,.fia-field select:focus{outline:2px solid #24c7a777;border-color:var(--fia-teal)}.fia-help{color:var(--fia-muted);font-size:.78rem;margin:6px 0 0}.fia-search-results{display:grid;gap:7px;margin-top:10px}.fia-result{border:1px solid #334b63;background:#17283a;color:var(--fia-text);border-radius:10px;text-align:left;padding:11px 13px;cursor:pointer}.fia-result:hover,.fia-result:focus-visible{border-color:var(--fia-teal);background:#1a3442}.fia-result small{display:block;color:var(--fia-muted);margin-top:3px}.fia-feedback{min-height:1.4em;color:#aebdcb;font-size:.86rem;margin:9px 0 0}.fia-feedback[data-kind=error]{color:#ffaaa5}.fia-feedback[data-kind=success]{color:#91e2ce}
 .fia-arches{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.fia-arch{border:1px solid #2c4157;background:#101c2b;border-radius:14px;padding:14px;min-width:0}.fia-arch-title{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:10px}.fia-arch-title h3{margin:0;font-size:1rem}.fia-arch-title span{font-size:.73rem;color:var(--fia-muted);text-transform:uppercase;letter-spacing:.08em}.fia-arch select,.fia-arch input[type=file]{width:100%;color:var(--fia-text);background:#17283a;border:1px solid #3a5068;border-radius:9px;padding:9px;font:inherit;font-size:.83rem}.fia-arch input[type=file]{margin-top:8px}.fia-canvas-wrap{margin-top:12px;position:relative;background:radial-gradient(ellipse at 50% 44%,#20364c,#09111c 78%);border:1px solid #283b50;border-radius:12px;overflow:hidden;min-height:270px}.fia-canvas-wrap canvas{display:block;width:100%;height:270px;touch-action:none}.fia-canvas-placeholder{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:#91a4b8;padding:24px;font-size:.9rem;pointer-events:none}.fia-canvas-placeholder[hidden]{display:none}.fia-model-meta{color:#9fb2c6;font-size:.77rem;margin:8px 2px 0;min-height:1.2em}.fia-viewer-controls{display:flex;gap:8px;align-items:center;margin-top:9px}.fia-small-btn{border:1px solid #3b526a;background:#1a2b40;color:var(--fia-text);border-radius:8px;padding:7px 10px;cursor:pointer}.fia-small-btn:disabled{opacity:.45;cursor:not-allowed}
 .fia-teeth-grid{display:grid;gap:13px}.fia-tooth-arch{display:grid;grid-template-columns:repeat(16,minmax(34px,1fr));gap:6px}.fia-tooth{min-height:42px;border-radius:9px;border:1px solid #3a5068;background:#16263a;color:#d9e4ef;font-weight:750;font-size:.8rem;cursor:pointer}.fia-tooth[data-state=present]{background:#123d3a;border-color:#25b99d;color:#a4f1df}.fia-tooth[data-state=unseen]{background:#452c36;border-color:#c36b7a;color:#ffd0d5}.fia-tooth[data-state=uncertain]{background:#453b22;border-color:#b99748;color:#ffebae}.fia-tooth:focus-visible{outline:2px solid #fff;outline-offset:2px}.fia-tooth-legend{display:flex;flex-wrap:wrap;gap:12px;color:var(--fia-muted);font-size:.78rem}.fia-legend-dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;background:#556a80}.fia-legend-dot.present{background:#25b99d}.fia-legend-dot.unseen{background:#c36b7a}.fia-legend-dot.uncertain{background:#b99748}
+.fia-drop-zone{margin:9px 0;padding:13px;border:1px dashed #55708a;border-radius:10px;background:#132337;color:#c6d4e2;text-align:center;font-size:.84rem;cursor:pointer;transition:background .15s,border-color .15s}.fia-drop-zone:hover,.fia-drop-zone:focus-visible,.fia-drop-zone.is-dragging{border-color:var(--fia-teal);background:#163541;outline:none}.fia-drop-zone strong{color:#8be8d7}
 .fia-notice{border:1px solid #80692f;background:#2f2a1d;color:#f3e2ac;border-radius:12px;padding:13px 15px;font-size:.86rem;line-height:1.5}.fia-submit-row{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-top:16px}.fia-submit-row p{margin:0;color:var(--fia-muted);font-size:.82rem;line-height:1.45}.fia-submit{border:0;border-radius:10px;background:#23695f;color:#d5f1ea;font:inherit;font-weight:750;padding:12px 17px;opacity:.58;cursor:not-allowed;white-space:nowrap}.fia-status-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:16px}.fia-status{border:1px solid var(--fia-border);border-radius:11px;padding:12px;background:#101c2a}.fia-status strong{display:block;color:var(--fia-text);font-size:.83rem;margin-bottom:4px}.fia-status span{color:var(--fia-muted);font-size:.78rem;line-height:1.4}
 @media(max-width:850px){.fia-steps{grid-template-columns:repeat(2,minmax(0,1fr))}.fia-arches{grid-template-columns:1fr}.fia-search-grid{grid-template-columns:1fr}.fia-tooth-arch{grid-template-columns:repeat(8,minmax(34px,1fr))}.fia-head{display:block}.fia-preview-tag{display:inline-block;margin-top:14px}.fia-submit-row{align-items:stretch;flex-direction:column}.fia-submit{width:100%}.fia-status-grid{grid-template-columns:1fr}}
 </style>`;
+
+export function parseObjMeshText(source) {
+  if (typeof source !== "string") throw new Error("Arquivo OBJ inválido.");
+  const vertices = [], positions = [];
+  for (const rawLine of source.split(/\r?\n/)) {
+    const comment = rawLine.indexOf("#");
+    const line = (comment < 0 ? rawLine : rawLine.slice(0, comment)).trim();
+    if (!line) continue;
+    const fields = line.split(/\s+/);
+    if (fields[0] === "v") {
+      if (fields.length < 4) throw new Error("O OBJ contém um vértice inválido.");
+      const vertex = fields.slice(1, 4).map(Number);
+      if (vertex.some((value) => !Number.isFinite(value))) throw new Error("O OBJ contém coordenadas inválidas.");
+      vertices.push(vertex);
+    } else if (fields[0] === "f") {
+      if (fields.length < 4) throw new Error("O OBJ contém uma face inválida.");
+      const face = fields.slice(1).map((token) => {
+        const text = token.split("/", 1)[0];
+        if (!/^-?\d+$/.test(text) || text === "0") throw new Error("O OBJ contém um índice de face inválido.");
+        const rawIndex = Number(text);
+        const index = rawIndex > 0 ? rawIndex - 1 : vertices.length + rawIndex;
+        if (!Number.isSafeInteger(index) || index < 0 || index >= vertices.length) throw new Error("O OBJ referencia um vértice inexistente.");
+        return vertices[index];
+      });
+      for (let i = 1; i < face.length - 1; i++) positions.push(...face[0], ...face[i], ...face[i + 1]);
+    }
+  }
+  if (!positions.length || positions.length % 9 !== 0) throw new Error("Arquivo OBJ vazio ou inválido: nenhuma face foi encontrada.");
+  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < positions.length; i += 3) for (let axis = 0; axis < 3; axis++) {
+    min[axis] = Math.min(min[axis], positions[i + axis]);
+    max[axis] = Math.max(max[axis], positions[i + axis]);
+  }
+  const dimensions = min.map((value, i) => max[i] - value), span = Math.max(...dimensions);
+  if (!(span > 0)) throw new Error("A malha OBJ não tem dimensões para exibir.");
+  const center = min.map((value, i) => (value + max[i]) / 2), scale = 1.45 / span;
+  for (let i = 0; i < positions.length; i += 3) for (let axis = 0; axis < 3; axis++) positions[i + axis] = (positions[i + axis] - center[axis]) * scale;
+  const normals = [];
+  for (let i = 0; i < positions.length; i += 9) {
+    const ax = positions[i + 3] - positions[i], ay = positions[i + 4] - positions[i + 1], az = positions[i + 5] - positions[i + 2];
+    const bx = positions[i + 6] - positions[i], by = positions[i + 7] - positions[i + 1], bz = positions[i + 8] - positions[i + 2];
+    let nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+    const length = Math.hypot(nx, ny, nz) || 1;
+    nx /= length; ny /= length; nz /= length;
+    normals.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+  }
+  return { positions: new Float32Array(positions), normals: new Float32Array(normals), triangles: positions.length / 9, dimensions };
+}
 
 const PAGE_SCRIPT = `<script>
 (() => {
@@ -22,6 +71,7 @@ const PAGE_SCRIPT = `<script>
 
   const say = (message, kind = '') => { feedback.textContent = message; feedback.dataset.kind = kind; };
   const htmlSafe = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const parseObjMeshText = ${parseObjMeshText.toString()};
 
   search.addEventListener('input', () => {
     clearTimeout(debounce);
@@ -64,14 +114,14 @@ const PAGE_SCRIPT = `<script>
       files.inferior = (data.arquivos || []).filter(f => ['INFERIOR','AMBAS'].includes(f.arcada));
       selected.textContent = data.trabalho.paciente + ' · ' + data.trabalho.codigo + (data.trabalho.municipio ? ' · ' + data.trabalho.municipio : '');
       fillFileSelect('superior'); fillFileSelect('inferior');
-      say(data.arquivos?.length ? data.arquivos.length + ' STL ativo(s) encontrado(s). Escolha uma malha por arcada.' : 'Cadastro encontrado. Ainda não há STL ativo vinculado a este trabalho.', data.arquivos?.length ? 'success' : '');
+      say(data.arquivos?.length ? data.arquivos.length + ' malha(s) ativa(s) encontrada(s). Escolha uma por arcada.' : 'Cadastro encontrado. Ainda não há malha ativa vinculada a este trabalho.', data.arquivos?.length ? 'success' : '');
     } catch (error) { selected.textContent = 'Nenhum trabalho selecionado'; say(error.message || 'Falha ao carregar os arquivos.', 'error'); }
   }
 
   function fillFileSelect(side) {
     const select = document.getElementById('fia-' + side + '-file');
     const options = files[side];
-    select.replaceChildren(new Option(options.length ? 'Escolha um STL vinculado…' : 'Nenhum STL vinculado a esta arcada', ''));
+    select.replaceChildren(new Option(options.length ? 'Escolha uma malha vinculada…' : 'Nenhuma malha vinculada a esta arcada', ''));
     for (const file of options) select.add(new Option((file.nome_exibicao || file.nome_original) + ' · v' + file.versao, String(file.id)));
   }
 
@@ -79,17 +129,33 @@ const PAGE_SCRIPT = `<script>
     const side = button.dataset.loadRemote;
     const id = document.getElementById('fia-' + side + '-file').value;
     const file = files[side].find(item => String(item.id) === id);
-    if (!file) { say('Selecione um STL vinculado antes de abrir.', 'error'); return; }
+    if (!file) { say('Selecione uma malha vinculada ou arraste um STL/OBJ para a área da arcada.', 'error'); return; }
     loadRemote(side, file, button);
   }));
 
-  document.querySelectorAll('[data-local-file]').forEach(input => input.addEventListener('change', async () => {
-    const side = input.dataset.localFile, file = input.files?.[0];
+  async function openLocalFile(side, file) {
     if (!file) return;
-    if (!file.name.toLowerCase().endsWith('.stl')) { say('Escolha um arquivo STL.', 'error'); input.value=''; return; }
-    if (file.size > 100000000) { say('O arquivo excede o limite de 100 MB para visualização.', 'error'); input.value=''; return; }
+    if (!/\.(stl|obj)$/i.test(file.name)) { say('Escolha uma malha com extensão .stl ou .obj.', 'error'); return; }
+    if (file.size > 100000000) { say('O arquivo excede o limite de 100 MB para visualização.', 'error'); return; }
     await showModel(side, await file.arrayBuffer(), file.name);
+  }
+
+  document.querySelectorAll('[data-local-file]').forEach(input => input.addEventListener('change', async () => {
+    await openLocalFile(input.dataset.localFile, input.files?.[0]);
+    input.value = '';
   }));
+
+  document.querySelectorAll('[data-drop-zone]').forEach(zone => {
+    const side = zone.dataset.dropZone;
+    zone.addEventListener('click', () => document.getElementById('fia-' + side + '-local').click());
+    zone.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); document.getElementById('fia-' + side + '-local').click(); } });
+    zone.addEventListener('dragover', event => { event.preventDefault(); zone.classList.add('is-dragging'); });
+    zone.addEventListener('dragleave', () => zone.classList.remove('is-dragging'));
+    zone.addEventListener('drop', async event => {
+      event.preventDefault(); zone.classList.remove('is-dragging');
+      await openLocalFile(side, event.dataTransfer?.files?.[0]);
+    });
+  });
 
   async function loadRemote(side, file, button) {
     button.disabled = true;
@@ -108,14 +174,14 @@ const PAGE_SCRIPT = `<script>
     const meta = document.getElementById('fia-' + side + '-meta');
     canvas._fiaView?.dispose?.(); canvas._fiaView = null;
     try {
-      const mesh = parseStl(buffer);
+      const mesh = /\.obj$/i.test(name) ? parseObjMeshText(new TextDecoder().decode(buffer)) : parseStl(buffer);
       const view = createViewer(canvas, mesh);
       canvas._fiaView = view;
       placeholder.hidden = true;
       const d = mesh.dimensions.map(n => n.toFixed(2)).join(' × ');
-      meta.textContent = name + ' · ' + mesh.triangles + ' triângulos · dimensões do arquivo: ' + d + ' unidades STL';
+      meta.textContent = name + ' · ' + mesh.triangles + ' triângulos · dimensões do arquivo: ' + d + ' unidades da malha';
       say(name + ' aberto no visualizador.', 'success');
-    } catch (error) { placeholder.hidden = false; meta.textContent=''; say(error.message || 'Não foi possível interpretar esta malha STL.', 'error'); }
+    } catch (error) { placeholder.hidden = false; meta.textContent=''; say(error.message || 'Não foi possível interpretar esta malha 3D.', 'error'); }
   }
 
   function parseStl(buffer) {
@@ -192,7 +258,7 @@ function renderToothButtons(arch, teeth) {
 }
 
 function renderArch(side, label, code) {
-  return `<article class="fia-arch"><div class="fia-arch-title"><h3>${label}</h3><span>${code}</span></div><label class="fia-field" for="fia-${side}-file"><span class="fia-help">STL já vinculado ao cadastro</span><select id="fia-${side}-file" aria-label="Arquivo STL da arcada ${label.toLowerCase()}"><option value="">Selecione um paciente primeiro</option></select></label><div class="fia-viewer-controls"><button class="fia-small-btn" type="button" data-load-remote="${side}">Abrir STL selecionado</button><button class="fia-small-btn" type="button" data-reset-view="fia-${side}-canvas" aria-label="Redefinir vista ${label.toLowerCase()}">Redefinir vista</button></div><label class="fia-field" for="fia-${side}-local"><span class="fia-help">Ou visualize um arquivo STL deste computador (somente nesta tela)</span><input id="fia-${side}-local" data-local-file="${side}" type="file" accept=".stl,model/stl" aria-label="Abrir arquivo STL local da arcada ${label.toLowerCase()}"></label><div class="fia-canvas-wrap"><canvas id="fia-${side}-canvas" aria-label="Visualizador 3D da arcada ${label.toLowerCase()}" role="img"></canvas><div class="fia-canvas-placeholder" id="fia-${side}-placeholder">Selecione um STL vinculado ou abra um arquivo deste computador.<br>Arraste para girar · use a roda do mouse para aproximar</div></div><p class="fia-model-meta" id="fia-${side}-meta" aria-live="polite"></p></article>`;
+  return `<article class="fia-arch"><div class="fia-arch-title"><h3>${label}</h3><span>${code}</span></div><label class="fia-field" for="fia-${side}-file"><span class="fia-help">Malha vinculada ao cadastro · STL ou OBJ</span><select id="fia-${side}-file" aria-label="Malha da arcada ${label.toLowerCase()}"><option value="">Selecione um paciente primeiro</option></select></label><div class="fia-viewer-controls"><button class="fia-small-btn" type="button" data-load-remote="${side}">Abrir malha selecionada</button><button class="fia-small-btn" type="button" data-reset-view="fia-${side}-canvas" aria-label="Redefinir vista ${label.toLowerCase()}">Redefinir vista</button></div><div class="fia-drop-zone" data-drop-zone="${side}" tabindex="0" role="button" aria-label="Abrir ou soltar arquivo STL ou OBJ para a arcada ${label.toLowerCase()}"><strong>Solte um arquivo STL ou OBJ aqui</strong><br>ou clique para escolher no computador</div><input id="fia-${side}-local" data-local-file="${side}" type="file" accept=".stl,.obj,model/stl,text/plain" aria-label="Escolher arquivo STL ou OBJ local da arcada ${label.toLowerCase()}"><div class="fia-canvas-wrap"><canvas id="fia-${side}-canvas" aria-label="Visualizador 3D da arcada ${label.toLowerCase()}" role="img"></canvas><div class="fia-canvas-placeholder" id="fia-${side}-placeholder">Selecione uma malha vinculada ou solte um arquivo STL/OBJ.<br>Arraste para girar · use a roda do mouse para aproximar</div></div><p class="fia-model-meta" id="fia-${side}-meta" aria-live="polite"></p></article>`;
 }
 
 export function renderFluxoIaViewerPage() {
