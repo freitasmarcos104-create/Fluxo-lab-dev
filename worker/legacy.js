@@ -14,6 +14,7 @@ import { renderRichNoteValue, countRichNoteCharacters, serializeRichNoteValue } 
 import { renderPainelProtesesRemessaV515, renderBadgesProtesesRemessaV515 } from "./modules/remessas-proteses.js";
 import { construirMensagemImpedimentoV516, lerImpedimentoV516, renderAvisoRemessaV516, renderFormImpedimentoRemessaV516, sqlAvisoRemessaV516 } from "./modules/impedimentos-remessa.js";
 import { renderAvisoPacienteFilaV517, renderResumoAvisosFilaV517 } from "./modules/avisos-fila-funcionario.js";
+import { handleFluxoIaRoutes } from "./modules/fluxo-ia.js";
 async function listarChatServiceV54(env, trabalhoId) {
   const resultado = await env.db.prepare(`
 
@@ -5733,6 +5734,12 @@ function layout(conteudo, titulo = "Fluxo Lab", usuario = null) {
           <span>Digital</span>
         </a>
         ` : "";
+    const fluxoIa = usuarioTemAreaDigital(usuario) ? `
+        <a href="/digital/fluxo-ia">
+          <span class="nav-icone">✦</span>
+          <span>Fluxo IA</span>
+        </a>
+        ` : "";
     const chatEquipeDigital = podeAcessarChatEquipeDigitalV3420(usuario) ? `
         <a href="/digital/chat-equipe">
           <span class="nav-icone">💬</span>
@@ -5886,6 +5893,7 @@ function layout(conteudo, titulo = "Fluxo Lab", usuario = null) {
 
         ${cadastro}
         ${digital}
+        ${fluxoIa}
         ${podeAcessarClinica(usuario) ? '<a href="/trabalhos-clinica"><span class="nav-icone">▤</span><span>Trabalhos da Clínica</span></a>' : ""}
         ${chatEquipeDigital}
         ${concluidosHojeDigital}
@@ -25885,6 +25893,12 @@ async function rotearV31Base(request, env, url, caminho) {
       return jsonResponseV32({ itens: [] });
     }
   }
+  const respostaFluxoIa = await handleFluxoIaRoutes(request, env, url, caminho, metodo, {
+    clausulaVisibilidadeTrabalhoDigitalV345, htmlResponse, jsonResponseV32, layout,
+    obterTrabalho, obterUsuarioLogado, redirect, textResponse,
+    usuarioPodeVerTrabalhoDigitalV345, usuarioTemAreaDigital
+  });
+  if (respostaFluxoIa) return respostaFluxoIa;
   const respostaPacotesV49 = await handleDigitalPackageRoutesV49(request, env, url, caminho, metodo, { PACOTE_EXTENSOES_V321, anexarMensagemV3171, avisoPrioridadeV315, cabecalhosSegurancaV30, caminhoRelativoSeguroV321, confirmarRecebimentoPacoteV344, deletarChavesR2V321, extensaoArquivoV321, formatarBytesV32, formularioEnvioV315, htmlResponse, jsonResponseV32, listarArquivosPacoteV321, listarEntregasV315, listarPacotesTrabalhoV321, listarPacotesVisiveisV321, mimeArquivoV321, nomePacoteSeguroV321, obterPacoteV321, obterTrabalho, obterUsuarioLogado, paginaCaixaArquivosV321, paginaPacotesTrabalhoV321, pendentesImpressaoV315, podeGerenciarAreaV31, redirect, registrarAuditoriaSistemaV31, registrarEventoPacoteV321, respostaZipPacoteV321, resumoArmazenamentoStlV32, rotuloTipoArquivoV315, setoresDigitaisUsuarioV321, textResponse, urlBasePacoteV3171, usuarioPodeAcessarPacoteV3171, usuarioPodeAcessarUploadPacoteV3171, usuarioPodeCriarFluxoV321, usuarioPodeExcluirPacoteV321, usuarioPodeVerPacoteV321, usuarioPodeVerTrabalhoDigitalV345, usuarioTemAreaDigital, voltarSeguroV3171 });
   if (respostaPacotesV49) return respostaPacotesV49;
   if (metodo === "GET" && caminho === "/dashboard") return redirect("/");
