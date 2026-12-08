@@ -11,52 +11,133 @@ const PAGE_STYLE = `
 @media(max-width:850px){.fia-steps{grid-template-columns:repeat(2,minmax(0,1fr))}.fia-arches{grid-template-columns:1fr}.fia-search-grid{grid-template-columns:1fr}.fia-tooth-arch{grid-template-columns:repeat(8,minmax(34px,1fr))}.fia-head{display:block}.fia-preview-tag{display:inline-block;margin-top:14px}.fia-submit-row{align-items:stretch;flex-direction:column}.fia-submit{width:100%}.fia-status-grid{grid-template-columns:1fr}}
 </style>`;
 
-export function parseObjMeshText(source) {
+export function parseObjMeshText(source, materialSources = []) {
   if (typeof source !== "string") throw new Error("Arquivo OBJ inválido.");
-  const vertices = [], positions = [];
+  const defaultColor = [0.17, 0.78, 0.68], vertices = [], vertexColors = [], texcoords = [];
+  const materials = Object.create(null), positions = [], colors = [], uvs = [], triangleMaterials = [];
+  const baseName = (value) => String(value || "").trim().split(String.fromCharCode(92)).join("/").split("/").pop().toLowerCase();
+  const clamp = (value) => Math.max(0, Math.min(1, value));
+  for (const sourceFile of materialSources) {
+    let current = null;
+    for (const rawLine of String(sourceFile?.text || "").split(/\r?\n/)) {
+      const comment = rawLine.indexOf("#"), line = (comment < 0 ? rawLine : rawLine.slice(0, comment)).trim();
+      if (!line) continue;
+      const [key, ...rest] = line.split(/\s+/), value = rest.join(" ");
+      if (key === "newmtl") { current = value.trim(); materials[current] = { color: [1, 1, 1], textureName: "" }; }
+      else if (current && key === "Kd") {
+        const rgb = rest.slice(0, 3).map(Number);
+        if (rgb.length === 3 && rgb.every(Number.isFinite)) materials[current].color = rgb.map(clamp);
+      } else if (current && key === "map_Kd") {
+        const quoted = value.match(/(?:^|\s)["'](.+)["']\s*$/);
+        materials[current].textureName = baseName(quoted ? quoted[1] : value.split(/\s+/).pop());
+      }
+    }
+  }
+  const resolveIndex = (text, length, label) => {
+    if (!/^-?\d+$/.test(text) || text === "0") throw new Error(`O OBJ contém um índice ${label} inválido.`);
+    const raw = Number(text), index = raw > 0 ? raw - 1 : length + raw;
+    if (!Number.isSafeInteger(index) || index < 0 || index >= length) throw new Error(`O OBJ referencia um ${label} inexistente.`);
+    return index;
+  };
+  const parseColor = (values) => {
+    if (!values || values.length < 3) return null;
+    let rgb = values.slice(0, 3).map(Number);
+    if (!rgb.every(Number.isFinite)) return null;
+    if (Math.max(...rgb) > 1) rgb = rgb.map((value) => value / 255);
+    return rgb.map(clamp);
+  };
+  let activeMaterial = "";
   for (const rawLine of source.split(/\r?\n/)) {
-    const comment = rawLine.indexOf("#");
-    const line = (comment < 0 ? rawLine : rawLine.slice(0, comment)).trim();
+    const comment = rawLine.indexOf("#"), line = (comment < 0 ? rawLine : rawLine.slice(0, comment)).trim();
     if (!line) continue;
-    const fields = line.split(/\s+/);
-    if (fields[0] === "v") {
+    const fields = line.split(/\s+/), command = fields[0];
+    if (command === "v") {
       if (fields.length < 4) throw new Error("O OBJ contém um vértice inválido.");
       const vertex = fields.slice(1, 4).map(Number);
       if (vertex.some((value) => !Number.isFinite(value))) throw new Error("O OBJ contém coordenadas inválidas.");
-      vertices.push(vertex);
-    } else if (fields[0] === "f") {
+      vertices.push(vertex); vertexColors.push(fields.length >= 7 ? parseColor(fields.slice(4, 7)) : null);
+    } else if (command === "vt") {
+      const uv = fields.slice(1, 3).map(Number);
+      if (!uv.length || uv.some((value) => !Number.isFinite(value))) throw new Error("O OBJ contém coordenadas de textura inválidas.");
+      if (uv.length === 1) uv.push(0);
+      texcoords.push(uv);
+    } else if (command === "usemtl") activeMaterial = fields.slice(1).join(" ");
+    else if (command === "f") {
       if (fields.length < 4) throw new Error("O OBJ contém uma face inválida.");
       const face = fields.slice(1).map((token) => {
-        const text = token.split("/", 1)[0];
-        if (!/^-?\d+$/.test(text) || text === "0") throw new Error("O OBJ contém um índice de face inválido.");
-        const rawIndex = Number(text);
-        const index = rawIndex > 0 ? rawIndex - 1 : vertices.length + rawIndex;
-        if (!Number.isSafeInteger(index) || index < 0 || index >= vertices.length) throw new Error("O OBJ referencia um vértice inexistente.");
-        return vertices[index];
+        const parts = token.split("/"), vertexIndex = resolveIndex(parts[0], vertices.length, "vértice");
+        const uvIndex = parts[1] ? resolveIndex(parts[1], texcoords.length, "índice UV") : -1;
+        return { vertexIndex, uvIndex };
       });
-      for (let i = 1; i < face.length - 1; i++) positions.push(...face[0], ...face[i], ...face[i + 1]);
+      const materialColor = materials[activeMaterial]?.color || defaultColor;
+      for (let i = 1; i < face.length - 1; i++) {
+        for (const corner of [face[0], face[i], face[i + 1]]) {
+          positions.push(...vertices[corner.vertexIndex]);
+          colors.push(...(vertexColors[corner.vertexIndex] || materialColor));
+          uvs.push(...(corner.uvIndex >= 0 ? texcoords[corner.uvIndex] : [0, 0]));
+        }
+        triangleMaterials.push(activeMaterial);
+      }
     }
   }
   if (!positions.length || positions.length % 9 !== 0) throw new Error("Arquivo OBJ vazio ou inválido: nenhuma face foi encontrada.");
   const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
-  for (let i = 0; i < positions.length; i += 3) for (let axis = 0; axis < 3; axis++) {
-    min[axis] = Math.min(min[axis], positions[i + axis]);
-    max[axis] = Math.max(max[axis], positions[i + axis]);
-  }
+  for (let i = 0; i < positions.length; i += 3) for (let axis = 0; axis < 3; axis++) { min[axis] = Math.min(min[axis], positions[i + axis]); max[axis] = Math.max(max[axis], positions[i + axis]); }
   const dimensions = min.map((value, i) => max[i] - value), span = Math.max(...dimensions);
   if (!(span > 0)) throw new Error("A malha OBJ não tem dimensões para exibir.");
+  const center = min.map((value, i) => (value + max[i]) / 2), scale = 1.45 / span;
+  for (let i = 0; i < positions.length; i += 3) for (let axis = 0; axis < 3; axis++) positions[i + axis] = (positions[i + axis] - center[axis]) * scale;
+  const normals = [], groups = [];
+  for (let i = 0; i < positions.length; i += 9) {
+    const ax = positions[i + 3] - positions[i], ay = positions[i + 4] - positions[i + 1], az = positions[i + 5] - positions[i + 2];
+    const bx = positions[i + 6] - positions[i], by = positions[i + 7] - positions[i + 1], bz = positions[i + 8] - positions[i + 2];
+    let nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx; const length = Math.hypot(nx, ny, nz) || 1;
+    nx /= length; ny /= length; nz /= length; normals.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+    const materialName = triangleMaterials[i / 9] || "", last = groups[groups.length - 1];
+    if (last && last.materialName === materialName) last.count += 3;
+    else groups.push({ start: i / 3, count: 3, materialName });
+  }
+  return { positions: new Float32Array(positions), normals: new Float32Array(normals), colors: new Float32Array(colors), uvs: new Float32Array(uvs), groups, materials, triangles: positions.length / 9, dimensions };
+}
+
+export function parseStlMesh(buffer) {
+  const bytes = new Uint8Array(buffer), view = new DataView(buffer), positions = [], colors = [], fallback = [0.17, 0.78, 0.68];
+  let magicsDefault = null;
+  for (let i = 0; i <= 74; i++) if (bytes[i] === 67 && bytes[i + 1] === 79 && bytes[i + 2] === 76 && bytes[i + 3] === 79 && bytes[i + 4] === 82 && bytes[i + 5] === 61) {
+    magicsDefault = [bytes[i + 6] / 255, bytes[i + 7] / 255, bytes[i + 8] / 255]; break;
+  }
+  const count = bytes.length >= 84 ? view.getUint32(80, true) : 0;
+  const binary = count > 0 && 84 + count * 50 === bytes.length;
+  if (binary) {
+    const magics = Boolean(magicsDefault);
+    for (let i = 0, offset = 84; i < count; i++, offset += 50) {
+      for (let vertex = 0; vertex < 3; vertex++) positions.push(view.getFloat32(offset + 12 + vertex * 12, true), view.getFloat32(offset + 16 + vertex * 12, true), view.getFloat32(offset + 20 + vertex * 12, true));
+      const attribute = view.getUint16(offset + 48, true); let color = magicsDefault || fallback;
+      if (magics && !(attribute & 0x8000)) color = [(attribute & 31) / 31, ((attribute >> 5) & 31) / 31, ((attribute >> 10) & 31) / 31];
+      else if (!magics && (attribute & 0x8000)) color = [((attribute >> 10) & 31) / 31, ((attribute >> 5) & 31) / 31, (attribute & 31) / 31];
+      colors.push(...color, ...color, ...color);
+    }
+  } else {
+    const text = new TextDecoder().decode(bytes), re = /vertex\s+([-+\d.eE]+)\s+([-+\d.eE]+)\s+([-+\d.eE]+)/gi; let match;
+    while ((match = re.exec(text))) positions.push(Number(match[1]), Number(match[2]), Number(match[3]));
+    if (!positions.length || positions.length % 9 !== 0) throw new Error("Arquivo STL vazio ou inválido.");
+    for (let i = 0; i < positions.length / 3; i++) colors.push(...fallback);
+  }
+  if (!positions.length || positions.length % 9 !== 0 || positions.some((value) => !Number.isFinite(value))) throw new Error("Arquivo STL vazio ou inválido.");
+  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  for (let i = 0; i < positions.length; i += 3) for (let axis = 0; axis < 3; axis++) { min[axis] = Math.min(min[axis], positions[i + axis]); max[axis] = Math.max(max[axis], positions[i + axis]); }
+  const dimensions = min.map((value, i) => max[i] - value), span = Math.max(...dimensions);
+  if (!(span > 0)) throw new Error("A malha STL não tem dimensões para exibir.");
   const center = min.map((value, i) => (value + max[i]) / 2), scale = 1.45 / span;
   for (let i = 0; i < positions.length; i += 3) for (let axis = 0; axis < 3; axis++) positions[i + axis] = (positions[i + axis] - center[axis]) * scale;
   const normals = [];
   for (let i = 0; i < positions.length; i += 9) {
     const ax = positions[i + 3] - positions[i], ay = positions[i + 4] - positions[i + 1], az = positions[i + 5] - positions[i + 2];
     const bx = positions[i + 6] - positions[i], by = positions[i + 7] - positions[i + 1], bz = positions[i + 8] - positions[i + 2];
-    let nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
-    const length = Math.hypot(nx, ny, nz) || 1;
-    nx /= length; ny /= length; nz /= length;
-    normals.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+    let nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx; const length = Math.hypot(nx, ny, nz) || 1;
+    nx /= length; ny /= length; nz /= length; normals.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
   }
-  return { positions: new Float32Array(positions), normals: new Float32Array(normals), triangles: positions.length / 9, dimensions };
+  return { positions: new Float32Array(positions), normals: new Float32Array(normals), colors: new Float32Array(colors), uvs: new Float32Array(positions.length / 3 * 2), groups: [{ start: 0, count: positions.length / 3, materialName: "" }], materials: Object.create(null), triangles: positions.length / 9, dimensions };
 }
 
 const PAGE_SCRIPT = `<script>
@@ -72,6 +153,7 @@ const PAGE_SCRIPT = `<script>
   const say = (message, kind = '') => { feedback.textContent = message; feedback.dataset.kind = kind; };
   const htmlSafe = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const parseObjMeshText = ${parseObjMeshText.toString()};
+  const parseStlMesh = ${parseStlMesh.toString()};
 
   search.addEventListener('input', () => {
     clearTimeout(debounce);
@@ -133,15 +215,17 @@ const PAGE_SCRIPT = `<script>
     loadRemote(side, file, button);
   }));
 
-  async function openLocalFile(side, file) {
-    if (!file) return;
-    if (!/\.(stl|obj)$/i.test(file.name)) { say('Escolha uma malha com extensão .stl ou .obj.', 'error'); return; }
-    if (file.size > 100000000) { say('O arquivo excede o limite de 100 MB para visualização.', 'error'); return; }
-    await showModel(side, await file.arrayBuffer(), file.name);
+  async function openLocalFiles(side, fileList) {
+    const selectedFiles = Array.from(fileList || []);
+    const modelFile = selectedFiles.find(file => /\.(stl|obj)$/i.test(file.name));
+    if (!modelFile) { say('Escolha uma malha com extensão .stl ou .obj.', 'error'); return; }
+    const totalBytes = selectedFiles.reduce((sum, file) => sum + file.size, 0);
+    if (totalBytes > 100000000) { say('O conjunto de malha, materiais e texturas excede 100 MB.', 'error'); return; }
+    await showModel(side, await modelFile.arrayBuffer(), modelFile.name, selectedFiles.filter(file => file !== modelFile));
   }
 
   document.querySelectorAll('[data-local-file]').forEach(input => input.addEventListener('change', async () => {
-    await openLocalFile(input.dataset.localFile, input.files?.[0]);
+    await openLocalFiles(input.dataset.localFile, input.files);
     input.value = '';
   }));
 
@@ -153,7 +237,7 @@ const PAGE_SCRIPT = `<script>
     zone.addEventListener('dragleave', () => zone.classList.remove('is-dragging'));
     zone.addEventListener('drop', async event => {
       event.preventDefault(); zone.classList.remove('is-dragging');
-      await openLocalFile(side, event.dataTransfer?.files?.[0]);
+      await openLocalFiles(side, event.dataTransfer?.files);
     });
   });
 
@@ -168,14 +252,18 @@ const PAGE_SCRIPT = `<script>
     finally { button.disabled = false; }
   }
 
-  async function showModel(side, buffer, name) {
+  async function showModel(side, buffer, name, relatedFiles = []) {
     const canvas = document.getElementById('fia-' + side + '-canvas');
     const placeholder = document.getElementById('fia-' + side + '-placeholder');
     const meta = document.getElementById('fia-' + side + '-meta');
     canvas._fiaView?.dispose?.(); canvas._fiaView = null;
     try {
-      const mesh = /\.obj$/i.test(name) ? parseObjMeshText(new TextDecoder().decode(buffer)) : parseStl(buffer);
-      const view = createViewer(canvas, mesh);
+      let mesh;
+      if (/\.obj$/i.test(name)) {
+        const materialSources = await Promise.all(relatedFiles.filter(file => /\.mtl$/i.test(file.name)).map(async file => ({ name:file.name, text:await file.text() })));
+        mesh = parseObjMeshText(new TextDecoder().decode(buffer), materialSources);
+      } else mesh = parseStlMesh(buffer);
+      const view = createViewer(canvas, mesh, relatedFiles);
       canvas._fiaView = view;
       placeholder.hidden = true;
       const d = mesh.dimensions.map(n => n.toFixed(2)).join(' × ');
@@ -184,52 +272,28 @@ const PAGE_SCRIPT = `<script>
     } catch (error) { placeholder.hidden = false; meta.textContent=''; say(error.message || 'Não foi possível interpretar esta malha 3D.', 'error'); }
   }
 
-  function parseStl(buffer) {
-    const bytes = new Uint8Array(buffer), view = new DataView(buffer), positions = [];
-    let normals = [];
-    if (bytes.length >= 84) {
-      const count = view.getUint32(80, true);
-      if (count > 0 && 84 + count * 50 === bytes.length) {
-        for (let i=0, offset=84; i<count; i++, offset+=50) {
-          const normal=[view.getFloat32(offset,true),view.getFloat32(offset+4,true),view.getFloat32(offset+8,true)];
-          for (let v=0;v<3;v++) positions.push(view.getFloat32(offset+12+v*12,true),view.getFloat32(offset+16+v*12,true),view.getFloat32(offset+20+v*12,true));
-          normals.push(...normal,...normal,...normal);
-        }
-      }
-    }
-    if (!positions.length) {
-      const text = new TextDecoder().decode(bytes);
-      const re = /vertex\s+([-+\d.eE]+)\s+([-+\d.eE]+)\s+([-+\d.eE]+)/gi;
-      let match; while ((match = re.exec(text))) positions.push(Number(match[1]),Number(match[2]),Number(match[3]));
-      if (!positions.length || positions.length % 9 !== 0) throw new Error('Arquivo STL vazio ou inválido.');
-      for (let i=0;i<positions.length;i+=9) { const n=faceNormal(positions,i); normals.push(...n,...n,...n); }
-    }
-    if (!positions.length || positions.length % 9 !== 0 || positions.some(n => !Number.isFinite(n))) throw new Error('Arquivo STL vazio ou inválido.');
-    const min=[Infinity,Infinity,Infinity], max=[-Infinity,-Infinity,-Infinity];
-    for (let i=0;i<positions.length;i+=3) for (let a=0;a<3;a++){min[a]=Math.min(min[a],positions[i+a]);max[a]=Math.max(max[a],positions[i+a]);}
-    const center=min.map((v,i)=>(v+max[i])/2), dimensions=min.map((v,i)=>max[i]-v), span=Math.max(...dimensions);
-    if (!(span>0)) throw new Error('A malha não tem dimensões para exibir.');
-    const scale=1.45/span;
-    for (let i=0;i<positions.length;i+=3) for (let a=0;a<3;a++) positions[i+a]=(positions[i+a]-center[a])*scale;
-    if (normals.length !== positions.length) { normals=[]; for(let i=0;i<positions.length;i+=9){const n=faceNormal(positions,i);normals.push(...n,...n,...n);} }
-    else { for(let i=0;i<normals.length;i+=3){ const x=normals[i],y=normals[i+1],z=normals[i+2],l=Math.hypot(x,y,z)||1; normals[i]=x/l;normals[i+1]=y/l;normals[i+2]=z/l; } }
-    return {positions:new Float32Array(positions),normals:new Float32Array(normals),triangles:positions.length/9,dimensions};
-  }
-
-  function faceNormal(p,i){const ax=p[i+3]-p[i],ay=p[i+4]-p[i+1],az=p[i+5]-p[i+2],bx=p[i+6]-p[i],by=p[i+7]-p[i+1],bz=p[i+8]-p[i+2];let x=ay*bz-az*by,y=az*bx-ax*bz,z=ax*by-ay*bx;const l=Math.hypot(x,y,z)||1;return [x/l,y/l,z/l];}
-
-  function createViewer(canvas, mesh) {
+  function createViewer(canvas, mesh, relatedFiles = []) {
     const gl=canvas.getContext('webgl',{antialias:true,alpha:true});
     if(!gl) throw new Error('Este navegador não disponibilizou WebGL para o visualizador.');
-    const vs='attribute vec3 aPosition;attribute vec3 aNormal;uniform float uYaw;uniform float uPitch;uniform float uDistance;uniform float uAspect;varying vec3 vNormal;void main(){float cy=cos(uYaw),sy=sin(uYaw),cx=cos(uPitch),sx=sin(uPitch);vec3 p=vec3(cy*aPosition.x+sy*aPosition.z,aPosition.y,-sy*aPosition.x+cy*aPosition.z);p=vec3(p.x,cx*p.y-sx*p.z,sx*p.y+cx*p.z);vec3 n=vec3(cy*aNormal.x+sy*aNormal.z,aNormal.y,-sy*aNormal.x+cy*aNormal.z);n=vec3(n.x,cx*n.y-sx*n.z,sx*n.y+cx*n.z);float z=p.z-uDistance;float near=.1,far=12.;float f=1.65;gl_Position=vec4(p.x*f/uAspect,p.y*f,((far+near)/(near-far))*z+(2.*far*near)/(near-far),-z);vNormal=normalize(n);}';
-    const fs='precision mediump float;varying vec3 vNormal;void main(){vec3 n=normalize(vNormal);float l=max(dot(n,normalize(vec3(-.35,.65,.7))),0.);float shade=.42+.58*l;gl_FragColor=vec4(vec3(.17,.78,.68)*shade+vec3(.25,.28,.35)*.24,1.);}';
+    const vs='attribute vec3 aPosition;attribute vec3 aNormal;attribute vec3 aColor;attribute vec2 aUv;uniform float uYaw;uniform float uPitch;uniform float uDistance;uniform float uAspect;varying vec3 vNormal;varying vec3 vColor;varying vec2 vUv;void main(){float cy=cos(uYaw),sy=sin(uYaw),cx=cos(uPitch),sx=sin(uPitch);vec3 p=vec3(cy*aPosition.x+sy*aPosition.z,aPosition.y,-sy*aPosition.x+cy*aPosition.z);p=vec3(p.x,cx*p.y-sx*p.z,sx*p.y+cx*p.z);vec3 n=vec3(cy*aNormal.x+sy*aNormal.z,aNormal.y,-sy*aNormal.x+cy*aNormal.z);n=vec3(n.x,cx*n.y-sx*n.z,sx*n.y+cx*n.z);float z=p.z-uDistance;float near=.1,far=12.;float f=1.65;gl_Position=vec4(p.x*f/uAspect,p.y*f,((far+near)/(near-far))*z+(2.*far*near)/(near-far),-z);vNormal=normalize(n);vColor=aColor;vUv=aUv;}';
+    const fs='precision mediump float;varying vec3 vNormal;varying vec3 vColor;varying vec2 vUv;uniform sampler2D uTexture;uniform float uHasTexture;void main(){vec3 n=normalize(vNormal);float l=max(dot(n,normalize(vec3(-.35,.65,.7))),0.);float shade=.46+.54*l;vec3 base=vColor;if(uHasTexture>.5)base*=texture2D(uTexture,vUv).rgb;gl_FragColor=vec4(base*shade,1.);}';
     const compile=(type,src)=>{const s=gl.createShader(type);gl.shaderSource(s,src);gl.compileShader(s);if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw new Error('Falha ao iniciar o renderizador 3D.');return s;};
     const program=gl.createProgram();gl.attachShader(program,compile(gl.VERTEX_SHADER,vs));gl.attachShader(program,compile(gl.FRAGMENT_SHADER,fs));gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw new Error('Falha ao preparar o visualizador 3D.');gl.useProgram(program);
-    const buffer=(name,data)=>{const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW);const loc=gl.getAttribLocation(program,name);gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,3,gl.FLOAT,false,0,0);return b;};
-    const positionBuffer=buffer('aPosition',mesh.positions),normalBuffer=buffer('aNormal',mesh.normals);
-    const yawLoc=gl.getUniformLocation(program,'uYaw'),pitchLoc=gl.getUniformLocation(program,'uPitch'),distLoc=gl.getUniformLocation(program,'uDistance'),aspectLoc=gl.getUniformLocation(program,'uAspect');
+    const buffer=(name,data,size)=>{const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW);const loc=gl.getAttribLocation(program,name);gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,size,gl.FLOAT,false,0,0);return b;};
+    const vertexCount=mesh.positions.length/3,defaultColor=[.17,.78,.68];
+    const colors=mesh.colors?.length===vertexCount*3?mesh.colors:Float32Array.from({length:vertexCount*3},(_,i)=>defaultColor[i%3]);
+    const uvs=mesh.uvs?.length===vertexCount*2?mesh.uvs:new Float32Array(vertexCount*2);
+    const positionBuffer=buffer('aPosition',mesh.positions,3),normalBuffer=buffer('aNormal',mesh.normals,3),colorBuffer=buffer('aColor',colors,3),uvBuffer=buffer('aUv',uvs,2);
+    const yawLoc=gl.getUniformLocation(program,'uYaw'),pitchLoc=gl.getUniformLocation(program,'uPitch'),distLoc=gl.getUniformLocation(program,'uDistance'),aspectLoc=gl.getUniformLocation(program,'uAspect'),hasTextureLoc=gl.getUniformLocation(program,'uHasTexture'),textureLoc=gl.getUniformLocation(program,'uTexture');
+    const baseName=value=>String(value||'').split(String.fromCharCode(92)).join('/').split('/').pop().toLowerCase();
+    const localAssets=new Map(relatedFiles.map(file=>[baseName(file.name),file]));
+    const textures=new Map(),textureUrls=[];
+    gl.activeTexture(gl.TEXTURE0);gl.uniform1i(textureLoc,0);
+    const whiteTexture=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,whiteTexture);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([255,255,255,255]));gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    const groups=mesh.groups?.length?mesh.groups:[{start:0,count:vertexCount,materialName:''}];
+    for(const group of groups){const material=mesh.materials?.[group.materialName],textureName=material?.textureName;if(!textureName||textures.has(textureName))continue;const file=localAssets.get(baseName(textureName));if(!file)continue;const texture=gl.createTexture();textures.set(textureName,texture);gl.bindTexture(gl.TEXTURE_2D,texture);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,1,1,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array([255,255,255,255]));gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);const image=new Image(),objectUrl=URL.createObjectURL(file);textureUrls.push(objectUrl);image.onload=()=>{if(disposed)return;gl.bindTexture(gl.TEXTURE_2D,texture);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,1);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,image);if((image.width&(image.width-1))===0&&(image.height&(image.height-1))===0){gl.generateMipmap(gl.TEXTURE_2D);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);}URL.revokeObjectURL(objectUrl);draw();};image.onerror=()=>URL.revokeObjectURL(objectUrl);image.src=objectUrl;}
     let yaw=.55,pitch=.34,distance=2.55,drag=null,disposed=false;
-    const draw=()=>{if(disposed)return;const rect=canvas.getBoundingClientRect(),dpr=Math.min(devicePixelRatio||1,2),w=Math.max(1,Math.round(rect.width*dpr)),h=Math.max(1,Math.round(rect.height*dpr));if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}gl.viewport(0,0,w,h);gl.enable(gl.DEPTH_TEST);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.uniform1f(yawLoc,yaw);gl.uniform1f(pitchLoc,pitch);gl.uniform1f(distLoc,distance);gl.uniform1f(aspectLoc,w/h);gl.drawArrays(gl.TRIANGLES,0,mesh.positions.length/3);};
+    const draw=()=>{if(disposed)return;const rect=canvas.getBoundingClientRect(),dpr=Math.min(devicePixelRatio||1,2),w=Math.max(1,Math.round(rect.width*dpr)),h=Math.max(1,Math.round(rect.height*dpr));if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}gl.viewport(0,0,w,h);gl.enable(gl.DEPTH_TEST);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);gl.uniform1f(yawLoc,yaw);gl.uniform1f(pitchLoc,pitch);gl.uniform1f(distLoc,distance);gl.uniform1f(aspectLoc,w/h);gl.activeTexture(gl.TEXTURE0);for(const group of groups){const material=mesh.materials?.[group.materialName],texture=material?.textureName?textures.get(material.textureName):null;gl.bindTexture(gl.TEXTURE_2D,texture||whiteTexture);gl.uniform1f(hasTextureLoc,texture?1:0);gl.drawArrays(gl.TRIANGLES,group.start,group.count);}};
     const down=e=>{drag={x:e.clientX,y:e.clientY};canvas.setPointerCapture?.(e.pointerId);};
     const move=e=>{if(!drag)return;yaw+=(e.clientX-drag.x)*.009;pitch=Math.max(-1.45,Math.min(1.45,pitch+(e.clientY-drag.y)*.009));drag={x:e.clientX,y:e.clientY};draw();};
     const up=()=>{drag=null;};
@@ -238,7 +302,7 @@ const PAGE_SCRIPT = `<script>
     canvas.addEventListener('pointerdown',down);canvas.addEventListener('pointermove',move);canvas.addEventListener('pointerup',up);canvas.addEventListener('pointercancel',up);canvas.addEventListener('wheel',wheel,{passive:false});
     const resetButton=document.querySelector('[data-reset-view="'+canvas.id+'"]');resetButton?.addEventListener('click',reset);
     const resize=new ResizeObserver(draw);resize.observe(canvas);draw();
-    return {dispose(){disposed=true;resize.disconnect();canvas.removeEventListener('pointerdown',down);canvas.removeEventListener('pointermove',move);canvas.removeEventListener('pointerup',up);canvas.removeEventListener('pointercancel',up);canvas.removeEventListener('wheel',wheel);resetButton?.removeEventListener('click',reset);gl.deleteBuffer(positionBuffer);gl.deleteBuffer(normalBuffer);gl.deleteProgram(program);}};
+    return {dispose(){disposed=true;resize.disconnect();canvas.removeEventListener('pointerdown',down);canvas.removeEventListener('pointermove',move);canvas.removeEventListener('pointerup',up);canvas.removeEventListener('pointercancel',up);canvas.removeEventListener('wheel',wheel);resetButton?.removeEventListener('click',reset);gl.deleteBuffer(positionBuffer);gl.deleteBuffer(normalBuffer);gl.deleteBuffer(colorBuffer);gl.deleteBuffer(uvBuffer);gl.deleteTexture(whiteTexture);for(const texture of textures.values())gl.deleteTexture(texture);for(const objectUrl of textureUrls)URL.revokeObjectURL(objectUrl);gl.deleteProgram(program);}};
   }
 
   const teeth = {upper:['18','17','16','15','14','13','12','11','21','22','23','24','25','26','27','28'],lower:['48','47','46','45','44','43','42','41','31','32','33','34','35','36','37','38']};
@@ -258,13 +322,13 @@ function renderToothButtons(arch, teeth) {
 }
 
 function renderArch(side, label, code) {
-  return `<article class="fia-arch"><div class="fia-arch-title"><h3>${label}</h3><span>${code}</span></div><label class="fia-field" for="fia-${side}-file"><span class="fia-help">Malha vinculada ao cadastro · STL ou OBJ</span><select id="fia-${side}-file" aria-label="Malha da arcada ${label.toLowerCase()}"><option value="">Selecione um paciente primeiro</option></select></label><div class="fia-viewer-controls"><button class="fia-small-btn" type="button" data-load-remote="${side}">Abrir malha selecionada</button><button class="fia-small-btn" type="button" data-reset-view="fia-${side}-canvas" aria-label="Redefinir vista ${label.toLowerCase()}">Redefinir vista</button></div><div class="fia-drop-zone" data-drop-zone="${side}" tabindex="0" role="button" aria-label="Abrir ou soltar arquivo STL ou OBJ para a arcada ${label.toLowerCase()}"><strong>Solte um arquivo STL ou OBJ aqui</strong><br>ou clique para escolher no computador</div><input id="fia-${side}-local" data-local-file="${side}" type="file" accept=".stl,.obj,model/stl,text/plain" aria-label="Escolher arquivo STL ou OBJ local da arcada ${label.toLowerCase()}"><div class="fia-canvas-wrap"><canvas id="fia-${side}-canvas" aria-label="Visualizador 3D da arcada ${label.toLowerCase()}" role="img"></canvas><div class="fia-canvas-placeholder" id="fia-${side}-placeholder">Selecione uma malha vinculada ou solte um arquivo STL/OBJ.<br>Arraste para girar · use a roda do mouse para aproximar</div></div><p class="fia-model-meta" id="fia-${side}-meta" aria-live="polite"></p></article>`;
+  return `<article class="fia-arch"><div class="fia-arch-title"><h3>${label}</h3><span>${code}</span></div><label class="fia-field" for="fia-${side}-file"><span class="fia-help">Malha vinculada ao cadastro · STL ou OBJ</span><select id="fia-${side}-file" aria-label="Malha da arcada ${label.toLowerCase()}"><option value="">Selecione um paciente primeiro</option></select></label><div class="fia-viewer-controls"><button class="fia-small-btn" type="button" data-load-remote="${side}">Abrir malha selecionada</button><button class="fia-small-btn" type="button" data-reset-view="fia-${side}-canvas" aria-label="Redefinir vista ${label.toLowerCase()}">Redefinir vista</button></div><div class="fia-drop-zone" data-drop-zone="${side}" tabindex="0" role="button" aria-label="Abrir ou soltar arquivo STL ou OBJ para a arcada ${label.toLowerCase()}"><strong>Solte arquivos STL/OBJ aqui</strong><br>Para cor/textura OBJ, inclua também o .MTL e as imagens referenciadas.</div><input id="fia-${side}-local" data-local-file="${side}" type="file" multiple accept=".stl,.obj,.mtl,.png,.jpg,.jpeg,.webp,model/stl,text/plain,image/png,image/jpeg,image/webp" aria-label="Escolher malha, material e texturas locais da arcada ${label.toLowerCase()}"><div class="fia-canvas-wrap"><canvas id="fia-${side}-canvas" aria-label="Visualizador 3D da arcada ${label.toLowerCase()}" role="img"></canvas><div class="fia-canvas-placeholder" id="fia-${side}-placeholder">Selecione uma malha vinculada ou solte arquivos STL/OBJ.<br>Arraste para girar · use a roda do mouse para aproximar</div></div><p class="fia-model-meta" id="fia-${side}-meta" aria-live="polite"></p></article>`;
 }
 
 export function renderFluxoIaViewerPage() {
   const upper = ["18","17","16","15","14","13","12","11","21","22","23","24","25","26","27","28"];
   const lower = ["48","47","46","45","44","43","42","41","31","32","33","34","35","36","37","38"];
-  return `${PAGE_STYLE}<main class="fluxo-ia-page"><header class="fia-head"><div><div class="fia-eyebrow">Fluxo Lab · Produção assistida</div><h1>Fluxo IA</h1><p>Escolha um trabalho já cadastrado, confira as malhas superior e inferior e organize a conferência dos dentes antes de preparar a produção.</p></div><span class="fia-preview-tag">Visualizador STL · piloto</span></header><div class="fia-steps" aria-label="Etapas do fluxo"><div class="fia-step is-current"><strong>1 · Trabalho</strong>Paciente já cadastrado</div><div class="fia-step"><strong>2 · Malhas STL</strong>Arcadas superior e inferior</div><div class="fia-step"><strong>3 · Conferência</strong>Elementos FDI na malha</div><div class="fia-step is-future"><strong>4 · Produção IA</strong>Integração em preparação</div></div><section class="fia-card" aria-labelledby="fia-case-title"><h2 id="fia-case-title">1. Selecione o paciente</h2><p class="fia-card-intro">A busca usa os trabalhos que sua conta já pode acessar no Fluxo Lab. Ela não cria nem duplica cadastros.</p><div class="fia-search-grid"><div class="fia-field"><label for="fia-patient-search">Paciente ou código do trabalho</label><input id="fia-patient-search" type="search" autocomplete="off" placeholder="Digite o nome ou código" aria-describedby="fia-search-help"><p class="fia-help" id="fia-search-help">Digite pelo menos 2 caracteres.</p><div id="fia-patient-results" class="fia-search-results" role="listbox" aria-label="Resultados de trabalhos"></div></div><div class="fia-field"><label for="fia-work-type">Tipo de trabalho</label><select id="fia-work-type"><option value="bite-splint">Placa de mordida · piloto</option><option disabled>Outros trabalhos · em preparação</option></select><p class="fia-help">A ordem de produção ainda não é enviada nesta versão.</p></div></div><p id="fia-selected-patient" class="fia-feedback" aria-live="polite">Nenhum trabalho selecionado</p><p id="fia-feedback" class="fia-feedback" role="status" aria-live="polite">Os resultados aparecem depois da busca.</p></section><section class="fia-card" aria-labelledby="fia-stl-title"><h2 id="fia-stl-title">2. Visualizador STL</h2><p class="fia-card-intro">Abra arquivos vinculados ao cadastro ou escolha arquivos locais para visualização. Os controles de rotação e zoom funcionam no próprio visualizador.</p><div class="fia-arches">${renderArch("superior","Arcada superior","UPPER")}${renderArch("inferior","Arcada inferior","LOWER")}</div></section><section class="fia-card" aria-labelledby="fia-teeth-title"><h2 id="fia-teeth-title">3. Conferência dos elementos dentários</h2><p class="fia-card-intro">Marcação manual para organizar a conferência do scan. Clique em cada dente para alternar entre os estados. “Não visível” descreve somente a malha; não determina ausência clínica.</p><div class="fia-teeth-grid"><div><p class="fia-help">Maxila · FDI</p>${renderToothButtons("superior",upper)}</div><div><p class="fia-help">Mandíbula · FDI</p>${renderToothButtons("inferior",lower)}</div><div class="fia-tooth-legend"><span><i class="fia-legend-dot"></i>Sem conferência</span><span><i class="fia-legend-dot present"></i>Observado na malha</span><span><i class="fia-legend-dot unseen"></i>Não visível na malha</span><span><i class="fia-legend-dot uncertain"></i>Dúvida</span><button type="button" class="fia-small-btn" data-reset-all>Limpar conferência</button></div></div><div class="fia-submit-row"><p>A detecção automática de dentes e o envio à fila local do Fluxo IA ainda não estão conectados. Nenhuma ordem será enviada nem dado será salvo nesta tela.</p><button class="fia-submit" type="button" disabled aria-disabled="true">Enviar para produção · em preparação</button></div><div class="fia-status-grid"><div class="fia-status"><strong>Paciente</strong><span>Usa o cadastro já existente no Web.</span></div><div class="fia-status"><strong>Arquivos</strong><span>Visualização do STL no navegador; arquivo local permanece neste dispositivo.</span></div><div class="fia-status"><strong>Próxima etapa</strong><span>Conectar a conferência confirmada à fila do Fluxo IA.</span></div></div></section><aside class="fia-notice">Este visualizador serve para inspeção do scan. A classificação automática dos dentes, a criação da ordem de produção e a geração de trabalho no Exocad não estão ativos nesta etapa.</aside></main>${PAGE_SCRIPT}`;
+  return `${PAGE_STYLE}<main class="fluxo-ia-page"><header class="fia-head"><div><div class="fia-eyebrow">Fluxo Lab · Produção assistida</div><h1>Fluxo IA</h1><p>Escolha um trabalho já cadastrado, confira as malhas superior e inferior e organize a conferência dos dentes antes de preparar a produção.</p></div><span class="fia-preview-tag">Visualizador 3D · piloto</span></header><div class="fia-steps" aria-label="Etapas do fluxo"><div class="fia-step is-current"><strong>1 · Trabalho</strong>Paciente já cadastrado</div><div class="fia-step"><strong>2 · Malhas</strong>Arcadas superior e inferior</div><div class="fia-step"><strong>3 · Conferência</strong>Elementos FDI na malha</div><div class="fia-step is-future"><strong>4 · Produção IA</strong>Integração em preparação</div></div><section class="fia-card" aria-labelledby="fia-case-title"><h2 id="fia-case-title">1. Selecione o paciente</h2><p class="fia-card-intro">A busca usa os trabalhos que sua conta já pode acessar no Fluxo Lab. Ela não cria nem duplica cadastros.</p><div class="fia-search-grid"><div class="fia-field"><label for="fia-patient-search">Paciente ou código do trabalho</label><input id="fia-patient-search" type="search" autocomplete="off" placeholder="Digite o nome ou código" aria-describedby="fia-search-help"><p class="fia-help" id="fia-search-help">Digite pelo menos 2 caracteres.</p><div id="fia-patient-results" class="fia-search-results" role="listbox" aria-label="Resultados de trabalhos"></div></div><div class="fia-field"><label for="fia-work-type">Tipo de trabalho</label><select id="fia-work-type"><option value="bite-splint">Placa de mordida · piloto</option><option disabled>Outros trabalhos · em preparação</option></select><p class="fia-help">A ordem de produção ainda não é enviada nesta versão.</p></div></div><p id="fia-selected-patient" class="fia-feedback" aria-live="polite">Nenhum trabalho selecionado</p><p id="fia-feedback" class="fia-feedback" role="status" aria-live="polite">Os resultados aparecem depois da busca.</p></section><section class="fia-card" aria-labelledby="fia-stl-title"><h2 id="fia-stl-title">2. Visualizador de malhas</h2><p class="fia-card-intro">STL com cor binária incorporada e OBJ com materiais/texturas associados podem ser exibidos. Para OBJ colorido, selecione ou solte juntos o .OBJ, o .MTL e as imagens referenciadas; estes arquivos permanecem somente no navegador.</p><div class="fia-arches">${renderArch("superior","Arcada superior","UPPER")}${renderArch("inferior","Arcada inferior","LOWER")}</div></section><section class="fia-card" aria-labelledby="fia-teeth-title"><h2 id="fia-teeth-title">3. Conferência dos elementos dentários</h2><p class="fia-card-intro">Marcação manual para organizar a conferência do scan. Clique em cada dente para alternar entre os estados. “Não visível” descreve somente a malha; não determina ausência clínica.</p><div class="fia-teeth-grid"><div><p class="fia-help">Maxila · FDI</p>${renderToothButtons("superior",upper)}</div><div><p class="fia-help">Mandíbula · FDI</p>${renderToothButtons("inferior",lower)}</div><div class="fia-tooth-legend"><span><i class="fia-legend-dot"></i>Sem conferência</span><span><i class="fia-legend-dot present"></i>Observado na malha</span><span><i class="fia-legend-dot unseen"></i>Não visível na malha</span><span><i class="fia-legend-dot uncertain"></i>Dúvida</span><button type="button" class="fia-small-btn" data-reset-all>Limpar conferência</button></div></div><div class="fia-submit-row"><p>A detecção automática de dentes e o envio à fila local do Fluxo IA ainda não estão conectados. Nenhuma ordem será enviada nem dado será salvo nesta tela.</p><button class="fia-submit" type="button" disabled aria-disabled="true">Enviar para produção · em preparação</button></div><div class="fia-status-grid"><div class="fia-status"><strong>Paciente</strong><span>Usa o cadastro já existente no Web.</span></div><div class="fia-status"><strong>Arquivos</strong><span>Visualização local da malha; arquivos locais não são salvos.</span></div><div class="fia-status"><strong>Próxima etapa</strong><span>Identificar dentes e validar arcadas antes da fila do Fluxo IA.</span></div></div></section><aside class="fia-notice">Este visualizador serve para inspeção do scan. A classificação automática dos dentes, a criação da ordem de produção e a geração de trabalho no Exocad não estão ativos nesta etapa.</aside></main>${PAGE_SCRIPT}`;
 }
 
 export async function handleFluxoIaRoutes(request, env, url, caminho, metodo, deps) {
