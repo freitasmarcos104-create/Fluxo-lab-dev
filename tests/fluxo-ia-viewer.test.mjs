@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { handleFluxoIaRoutes, renderFluxoIaViewerPage } from "../worker/modules/fluxo-ia.js";
+import { handleFluxoIaRoutes, parseObjMeshText, renderFluxoIaViewerPage } from "../worker/modules/fluxo-ia.js";
 import { handleStlStorageRoutesV49 } from "../worker/routes/stl-storage.js";
 
 function dependencies(overrides = {}) {
@@ -30,6 +30,30 @@ test("a aba Fluxo IA apresenta visualizador, arcadas e conferência FDI sem simu
   assert.match(page, /data-tooth="28"/);
   assert.match(page, /disabled aria-disabled="true"/);
   assert.match(page, /não estão conectados/);
+  assert.match(page, /accept="\.stl,\.obj,model\/stl,text\/plain"/);
+  assert.match(page, /Solte um arquivo STL ou OBJ aqui/);
+});
+
+test("o leitor OBJ triangula polígonos e resolve índices negativos", () => {
+  const mesh = parseObjMeshText([
+    "# quad simples",
+    "v 0 0 0",
+    "v 2 0 0",
+    "v 2 1 0",
+    "v 0 1 0",
+    "f -4 -3 -2 -1",
+  ].join("\n"));
+  assert.equal(mesh.triangles, 2);
+  assert.deepEqual(mesh.dimensions, [2, 1, 0]);
+  assert.equal(mesh.positions.length, 18);
+  assert.equal(mesh.normals.length, 18);
+  assert.ok(Array.from(mesh.positions).every(Number.isFinite));
+});
+
+test("o leitor OBJ interpreta índices com UV/normais e rejeita faces inválidas", () => {
+  const mesh = parseObjMeshText("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nvn 0 0 1\nf 1/1/1 2/2/1 3/3/1");
+  assert.equal(mesh.triangles, 1);
+  assert.throws(() => parseObjMeshText("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 9"), /vértice inexistente/);
 });
 
 test("a tela exige sessão e área Digital", async () => {
