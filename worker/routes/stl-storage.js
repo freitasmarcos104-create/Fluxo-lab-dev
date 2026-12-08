@@ -102,6 +102,7 @@ export async function handleStlStorageRoutesV49(request, env, url, caminho, meto
     if (!env.STL_BUCKET) return textResponse("Binding STL_BUCKET não configurado.", 500);
     const arquivo = await obterArquivoStlV32(env, Number(matchStlV32[1]));
     if (!arquivo || arquivo.status === "EXCLUIDO") return textResponse("Arquivo STL não disponível.", 404);
+    if (!(await usuarioPodeVerTrabalhoDigitalV345(env, usuario, Number(arquivo.trabalho_id)))) return textResponse("Arquivo STL não disponível.", 404);
     const objeto = await env.STL_BUCKET.get(arquivo.chave_r2);
     if (!objeto) return textResponse("Arquivo físico não encontrado no R2. Procure a coordenação.", 404);
     const headers = new Headers(cabecalhosSegurancaV30("model/stl"));

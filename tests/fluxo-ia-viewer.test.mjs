@@ -1,0 +1,89 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { handleFluxoIaRoutes, renderFluxoIaViewerPage } from "../worker/modules/fluxo-ia.js";
+import { handleStlStorageRoutesV49 } from "../worker/routes/stl-storage.js";
+
+function dependencies(overrides = {}) {
+  return {
+    obterUsuarioLogado: async () => ({ id: 7, perfil: "FUNCIONARIO" }),
+    usuarioTemAreaDigital: () => true,
+    clausulaVisibilidadeTrabalhoDigitalV345: () => ({ sql: " AND t.responsavel_id = ? ", args: [7] }),
+    usuarioPodeVerTrabalhoDigitalV345: async () => true,
+    obterTrabalho: async (_env, id) => ({ id, codigo: "TESTE-1", paciente: "Caso sintético", municipio: "Treino", excluido: 0 }),
+    layout: (body) => body,
+    htmlResponse: (body) => ({ kind: "html", body }),
+    jsonResponseV32: (body, status = 200) => ({ kind: "json", body, status }),
+    redirect: (url) => ({ kind: "redirect", url }),
+    textResponse: (body, status) => ({ kind: "text", body, status }),
+    ...overrides,
+  };
+}
+
+test("a aba Fluxo IA apresenta visualizador, arcadas e conferência FDI sem simular fila ativa", () => {
+  const page = renderFluxoIaViewerPage();
+  assert.match(page, /Fluxo IA/);
+  assert.match(page, /UPPER/);
+  assert.match(page, /LOWER/);
+  assert.match(page, /data-tooth="17"/);
+  assert.match(page, /data-tooth="27"/);
+  assert.match(page, /data-tooth="18"/);
+  assert.match(page, /data-tooth="28"/);
+  assert.match(page, /disabled aria-disabled="true"/);
+  assert.match(page, /não estão conectados/);
+});
+
+test("a tela exige sessão e área Digital", async () => {
+  const noSession = await handleFluxoIaRoutes(new Request("https://lab.test/digital/fluxo-ia"), {}, new URL("https://lab.test/digital/fluxo-ia"), "/digital/fluxo-ia", "GET", dependencies({ obterUsuarioLogado: async () => null }));
+  assert.deepEqual(noSession, { kind: "redirect", url: "/" });
+
+  const noArea = await handleFluxoIaRoutes(new Request("https://lab.test/digital/fluxo-ia"), {}, new URL("https://lab.test/digital/fluxo-ia"), "/digital/fluxo-ia", "GET", dependencies({ usuarioTemAreaDigital: () => false }));
+  assert.equal(noArea.status, 403);
+});
+
+test("a busca de paciente aplica a cláusula de visibilidade do trabalho", async () => {
+  let capturedSql = "";
+  let capturedArgs = [];
+  const env = { db: { prepare(sql) { capturedSql = sql; return { bind(...args) { capturedArgs = args; return { async all() { return { results: [{ id: 3, paciente: "Caso sintético" }] }; } }; } }; } } };
+  const url = new URL("https://lab.test/api/digital/fluxo-ia/pacientes?q=treino");
+  const response = await handleFluxoIaRoutes(new Request(url), env, url, "/api/digital/fluxo-ia/pacientes", "GET", dependencies());
+  assert.equal(response.status, 200);
+  assert.match(capturedSql, /t\.responsavel_id = \?/);
+  assert.deepEqual(capturedArgs, ["%treino%", "%treino%", "%treino%", 7]);
+  assert.equal(response.body.itens[0].id, 3);
+});
+
+test("o endpoint de STL esconde trabalhos fora da permissão do usuário", async () => {
+  const url = new URL("https://lab.test/api/digital/fluxo-ia/trabalhos/42");
+  const response = await handleFluxoIaRoutes(new Request(url), {}, url, "/api/digital/fluxo-ia/trabalhos/42", "GET", dependencies({ usuarioPodeVerTrabalhoDigitalV345: async () => false }));
+  assert.equal(response.status, 404);
+  assert.equal(response.body.mensagem, "Paciente/trabalho não encontrado.");
+});
+
+test("o endpoint retorna só os STL ativos do trabalho permitido", async () => {
+  let capturedSql = "";
+  let capturedId = 0;
+  const env = { db: { prepare(sql) { capturedSql = sql; return { bind(id) { capturedId = id; return { async all() { return { results: [{ id: 81, arcada: "SUPERIOR", status: "ATIVO" }] }; } }; } }; } } };
+  const url = new URL("https://lab.test/api/digital/fluxo-ia/trabalhos/42");
+  const response = await handleFluxoIaRoutes(new Request(url), env, url, "/api/digital/fluxo-ia/trabalhos/42", "GET", dependencies());
+  assert.equal(response.status, 200);
+  assert.equal(capturedId, 42);
+  assert.match(capturedSql, /status='ATIVO'/);
+  assert.equal(response.body.arquivos[0].arcada, "SUPERIOR");
+});
+
+test("o download STL também respeita a permissão do usuário no trabalho", async () => {
+  let fetchedFromBucket = false;
+  const env = { STL_BUCKET: { async get() { fetchedFromBucket = true; return null; } } };
+  const deps = {
+    obterUsuarioLogado: async () => ({ id: 7 }),
+    usuarioTemAreaDigital: () => true,
+    obterArquivoStlV32: async () => ({ id: 81, trabalho_id: 42, status: "ATIVO", chave_r2: "private/test.stl" }),
+    usuarioPodeVerTrabalhoDigitalV345: async () => false,
+    redirect: (url) => ({ kind: "redirect", url }),
+    textResponse: (body, status) => ({ kind: "text", body, status }),
+  };
+  const url = new URL("https://lab.test/stl/81/download");
+  const response = await handleStlStorageRoutesV49(new Request(url), env, url, "/stl/81/download", "GET", deps);
+  assert.equal(response.status, 404);
+  assert.equal(fetchedFromBucket, false);
+});
