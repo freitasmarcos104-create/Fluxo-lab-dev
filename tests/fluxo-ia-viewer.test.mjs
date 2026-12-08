@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { handleFluxoIaRoutes, parseObjMeshText, renderFluxoIaViewerPage } from "../worker/modules/fluxo-ia.js";
+import { handleFluxoIaRoutes, parseObjMeshText, parseStlMesh, renderFluxoIaViewerPage } from "../worker/modules/fluxo-ia.js";
 import { handleStlStorageRoutesV49 } from "../worker/routes/stl-storage.js";
 
 function dependencies(overrides = {}) {
@@ -30,8 +30,12 @@ test("a aba Fluxo IA apresenta visualizador, arcadas e conferência FDI sem simu
   assert.match(page, /data-tooth="28"/);
   assert.match(page, /disabled aria-disabled="true"/);
   assert.match(page, /não estão conectados/);
-  assert.match(page, /accept="\.stl,\.obj,model\/stl,text\/plain"/);
-  assert.match(page, /Solte um arquivo STL ou OBJ aqui/);
+  assert.match(page, /multiple accept="\.stl,\.obj,\.mtl/);
+  assert.match(page, /Solte arquivos STL\/OBJ aqui/);
+  assert.match(page, /OBJ colorido/);
+  const script = page.split("<script>")[1]?.split("</script>")[0];
+  assert.ok(script);
+  assert.doesNotThrow(() => new Function(script));
 });
 
 test("o leitor OBJ triangula polígonos e resolve índices negativos", () => {
@@ -54,6 +58,43 @@ test("o leitor OBJ interpreta índices com UV/normais e rejeita faces inválidas
   const mesh = parseObjMeshText("v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nvn 0 0 1\nf 1/1/1 2/2/1 3/3/1");
   assert.equal(mesh.triangles, 1);
   assert.throws(() => parseObjMeshText("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 9"), /vértice inexistente/);
+});
+
+test("o OBJ aplica cores MTL, coordenadas UV e a textura referenciada", () => {
+  const mesh = parseObjMeshText([
+    "mtllib tooth.mtl", "v 0 0 0", "v 1 0 0", "v 0 1 0",
+    "vt 0 0", "vt 1 0", "vt 0 1", "usemtl esmalte", "f 1/1 2/2 3/3",
+  ].join("\n"), [{ name: "tooth.mtl", text: "newmtl esmalte\nKd 0.8 0.7 0.6\nmap_Kd textures/tooth.png" }]);
+  assert.ok(Array.from(mesh.colors.slice(0, 3)).every((value, i) => Math.abs(value - [0.8, 0.7, 0.6][i]) < 1e-6));
+  assert.deepEqual(Array.from(mesh.uvs), [0, 0, 1, 0, 0, 1]);
+  assert.equal(mesh.groups[0].materialName, "esmalte");
+  assert.equal(mesh.materials.esmalte.textureName, "tooth.png");
+});
+
+test("o parser lê cores de vértice OBJ e o atributo VisCAM de STL binário", () => {
+  const obj = parseObjMeshText("v 0 0 0 255 0 0\nv 1 0 0 0 255 0\nv 0 1 0 0 0 255\nf 1 2 3");
+  assert.deepEqual(Array.from(obj.colors.slice(0, 9)), [1,0,0,0,1,0,0,0,1]);
+
+  const buffer = new ArrayBuffer(134), bytes = new Uint8Array(buffer), view = new DataView(buffer);
+  view.setUint32(80, 1, true);
+  view.setFloat32(96, 0, true); view.setFloat32(100, 0, true); view.setFloat32(104, 0, true);
+  view.setFloat32(108, 1, true); view.setFloat32(112, 0, true); view.setFloat32(116, 0, true);
+  view.setFloat32(120, 0, true); view.setFloat32(124, 1, true); view.setFloat32(128, 0, true);
+  view.setUint16(132, 0xFC00, true);
+  const stl = parseStlMesh(buffer);
+  assert.deepEqual(Array.from(stl.colors.slice(0, 3)), [1, 0, 0]);
+});
+
+test("o parser reconhece a cor geral do cabeçalho Magics em STL binário", () => {
+  const buffer = new ArrayBuffer(134), bytes = new Uint8Array(buffer), view = new DataView(buffer);
+  bytes.set([67,79,76,79,82,61,32,128,255,255], 0);
+  view.setUint32(80, 1, true);
+  view.setFloat32(96, 0, true); view.setFloat32(100, 0, true); view.setFloat32(104, 0, true);
+  view.setFloat32(108, 1, true); view.setFloat32(112, 0, true); view.setFloat32(116, 0, true);
+  view.setFloat32(120, 0, true); view.setFloat32(124, 1, true); view.setFloat32(128, 0, true);
+  view.setUint16(132, 0x8000, true);
+  const stl = parseStlMesh(buffer);
+  assert.ok(Array.from(stl.colors.slice(0, 3)).every((value, i) => Math.abs(value - [32 / 255, 128 / 255, 1][i]) < 1e-6));
 });
 
 test("a tela exige sessão e área Digital", async () => {
