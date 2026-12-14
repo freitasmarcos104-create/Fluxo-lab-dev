@@ -12,7 +12,17 @@ import { cadastrarCursoAnatomia, renderCheckpointAnatomia, TITULO_CURSO_ANATOMIA
 // FLUXO LAB V5.9.0 — EDITOR DE ANOTAÇÕES FORMATADAS
 import { renderRichNoteValue, countRichNoteCharacters, serializeRichNoteValue } from "./modules/rich-notes.js";
 import { renderPainelProtesesRemessaV515, renderBadgesProtesesRemessaV515 } from "./modules/remessas-proteses.js";
-import { construirMensagemImpedimentoV516, lerImpedimentoV516, renderAvisoRemessaV516, renderFormImpedimentoRemessaV516, sqlAvisoRemessaV516 } from "./modules/impedimentos-remessa.js";
+import { construirMensagemImpedimentoV516, lerImpedimentoV516, renderAvisoRemessaV516, renderFormImpedimentoRemessaV516, sqlAvisoRemessaV516, sqlNaoProduzirNestaRemessa } from "./modules/impedimentos-remessa.js";
+
+function sqlTrabalhoDigitalPronto() {
+  return `(COALESCE(t.entregue, 0) = 1 OR (NOT EXISTS (
+    SELECT 1 FROM etapas e WHERE e.trabalho_id = t.id AND e.status != 'CONCLUIDO'
+  ) AND ${sqlPecasMunicipaisConcluidas("t")}))`;
+}
+
+function sqlTrabalhoDigitalParaRetorno() {
+  return `(NOT ${sqlTrabalhoDigitalPronto()} AND ${sqlNaoProduzirNestaRemessa()})`;
+}
 import { renderAvisoPacienteFilaV517, renderResumoAvisosFilaV517 } from "./modules/avisos-fila-funcionario.js";
 import { handleFluxoIaRoutes } from "./modules/fluxo-ia.js";
 async function listarChatServiceV54(env, trabalhoId) {
@@ -1537,6 +1547,9 @@ async function listarRemessasMunicipioIntegradoDomainV45(env, municipio, deps = 
                WHERE e.trabalho_id = t.id AND e.status != 'CONCLUIDO'
              ) AND ${sqlPecasMunicipaisConcluidas("t")})
            )) AS digital_prontos,
+        (SELECT COUNT(*) FROM trabalhos t
+         WHERE t.remessa_id = r.id AND t.excluido = 0
+           AND ${sqlTrabalhoDigitalParaRetorno()}) AS digital_retorno,
 
         (SELECT COUNT(*) FROM trabalhos_convencionais tc
          WHERE tc.remessa_id = r.id AND tc.excluido = 0) AS convencional_total,
@@ -1578,6 +1591,9 @@ async function obterResumoRemessaIntegradaDomainV45(env, id) {
              WHERE e.trabalho_id = t.id AND e.status != 'CONCLUIDO'
            ) AND ${sqlPecasMunicipaisConcluidas("t")})
          )) AS digital_prontos,
+      (SELECT COUNT(*) FROM trabalhos t
+       WHERE t.remessa_id = r.id AND t.excluido = 0
+         AND ${sqlTrabalhoDigitalParaRetorno()}) AS digital_retorno,
       (SELECT COUNT(*) FROM trabalhos_convencionais tc
        WHERE tc.remessa_id = r.id AND tc.excluido = 0) AS convencional_total,
       (SELECT COUNT(*) FROM trabalhos_convencionais tc
@@ -1721,9 +1737,8 @@ async function listarRemessasDigitaisV31DomainV45(env, cicloId = 0, usuario = nu
         + CASE WHEN upper(trim(COALESCE(t.inferior_tipo,''))) IN ('PT','PPR') THEN 1 ELSE 0 END
         + (SELECT COUNT(*) FROM trabalhos_municipais tm WHERE tm.trabalho_id = t.id)
       ) AS total_proteses,
-      SUM(CASE WHEN t.id IS NOT NULL AND (NOT EXISTS (
-        SELECT 1 FROM etapas e WHERE e.trabalho_id=t.id AND e.status!='CONCLUIDO'
-      ) AND ${sqlPecasMunicipaisConcluidas("t")}) THEN 1 ELSE 0 END) AS prontos,
+      SUM(CASE WHEN t.id IS NOT NULL AND ${sqlTrabalhoDigitalPronto()} THEN 1 ELSE 0 END) AS prontos,
+      SUM(CASE WHEN t.id IS NOT NULL AND ${sqlTrabalhoDigitalParaRetorno()} THEN 1 ELSE 0 END) AS retorno,
       SUM(CASE WHEN t.entregue=1 THEN 1 ELSE 0 END) AS entregues,
       CAST(julianday(r.data_prevista_entrega)-julianday(date('now')) AS INTEGER) AS dias_para_entrega
     FROM remessas r
@@ -2629,15 +2644,14 @@ async function handleRemittanceCrudRoutesV46(request, env, url, caminho, deps) {
     const id = Number(match[1]), remessa = await obterRemessa2(env, id);
     if (!remessa) return textResponse2("Remessa não encontrada.", 404);
     const f = await request.formData(), data = String(f.get("data_finalizacao") || (/* @__PURE__ */ new Date()).toISOString().slice(0, 10));
-    const c = await env.db.prepare(`SELECT COUNT(*) AS total,SUM(CASE WHEN (NOT EXISTS(SELECT 1 FROM etapas e WHERE e.trabalho_id=t.id AND e.status!='CONCLUIDO') AND ${sqlPecasMunicipaisConcluidas("t")}) THEN 1 ELSE 0 END) AS prontos FROM trabalhos t WHERE t.remessa_id=? AND t.excluido=0`).bind(id).first();
-    if (!Number(c.total || 0) || Number(c.prontos || 0) < Number(c.total || 0)) return redirect2(`/digital?ciclo=${remessa.ciclo_digital_id || 0}&erro=${encodeURIComponent("A remessa ainda possui pacientes em produção.")}`);
     const alteracao = await env.db.prepare(`UPDATE remessas SET data_finalizacao=?,finalizado_por=? WHERE id=?
+      AND EXISTS (SELECT 1 FROM trabalhos t WHERE t.remessa_id = remessas.id AND t.excluido = 0)
       AND NOT EXISTS (
         SELECT 1 FROM trabalhos t WHERE t.remessa_id = remessas.id AND t.excluido = 0
-          AND NOT ${sqlPecasMunicipaisConcluidas("t")}
+          AND NOT (${sqlTrabalhoDigitalPronto()} OR ${sqlNaoProduzirNestaRemessa()})
       )
     `).bind(data, usuario.id, id).run();
-    if (!alteracao.meta?.changes) return textResponse2("A remessa possui novos trabalhos pendentes.", 409);
+    if (!alteracao.meta?.changes) return textResponse2("A remessa está vazia ou possui trabalhos pendentes sem liberação para retorno.", 409);
     return redirect2(`/digital?ciclo=${remessa.ciclo_digital_id || 0}&ok=${encodeURIComponent("Remessa marcada como pronta para entrega.")}`);
   }
   match = caminho.match(/^\/remessas\/(\d+)\/entregar$/);
@@ -2649,21 +2663,25 @@ async function handleRemittanceCrudRoutesV46(request, env, url, caminho, deps) {
     if (!remessa) return textResponse2("Remessa não encontrada.", 404);
     const f = await request.formData(), data = String(f.get("data_entrega_real") || "").trim();
     if (!/^\d{4}-\d{2}-\d{2}$/.test(data) || data < String(remessa.data_recebimento || "")) return redirect2(`/digital?ciclo=${remessa.ciclo_digital_id || 0}&erro=${encodeURIComponent("Data de entrega inválida.")}`);
-    const c = await env.db.prepare(`SELECT COUNT(*) AS total,SUM(CASE WHEN (NOT EXISTS(SELECT 1 FROM etapas e WHERE e.trabalho_id=t.id AND e.status!='CONCLUIDO') AND ${sqlPecasMunicipaisConcluidas("t")}) THEN 1 ELSE 0 END) AS prontos FROM trabalhos t WHERE t.remessa_id=? AND t.excluido=0`).bind(id).first();
-    const total = Number(c.total || 0), prontos = Number(c.prontos || 0);
-    if (total === 0 || prontos !== total) return redirect2(`/digital?ciclo=${remessa.ciclo_digital_id || 0}&erro=${encodeURIComponent(`Entrega bloqueada: ${prontos}/${total} pacientes estão prontos.`)}`);
-    const alteracao = await env.db.prepare(`UPDATE remessas SET data_finalizacao=COALESCE(data_finalizacao,?),finalizado_por=COALESCE(finalizado_por,?),data_entrega_real=?,entregue_por=? WHERE id=?
+    const [alteracao, trabalhos] = await env.db.batch([
+      env.db.prepare(`UPDATE remessas SET data_finalizacao=COALESCE(data_finalizacao,?),finalizado_por=COALESCE(finalizado_por,?),data_entrega_real=?,entregue_por=? WHERE id=?
+      AND EXISTS (SELECT 1 FROM trabalhos t WHERE t.remessa_id = remessas.id AND t.excluido = 0)
       AND NOT EXISTS (
         SELECT 1 FROM trabalhos t WHERE t.remessa_id = remessas.id AND t.excluido = 0
-          AND NOT ${sqlPecasMunicipaisConcluidas("t")}
+          AND NOT (${sqlTrabalhoDigitalPronto()} OR ${sqlNaoProduzirNestaRemessa()})
       )
-    `).bind(data, usuario.id, data, usuario.id, id).run();
-    if (!alteracao.meta?.changes) return textResponse2("A remessa possui novos trabalhos pendentes.", 409);
-    const trabalhos = await env.db.prepare(`SELECT id FROM trabalhos WHERE remessa_id=? AND excluido=0`).bind(id).all();
-    await env.db.prepare(`UPDATE trabalhos SET entregue=1,data_entrega=?,entrega_registrada_por=?,arquivado=0 WHERE remessa_id=? AND excluido=0`).bind(data, usuario.id, id).run();
-    for (const t of trabalhos.results || []) await registrarHistorico2(env, t.id, usuario.id, "ENTREGA_REMESSA_COMPLETA", `Remessa ${String(remessa.numero).padStart(2, "0")} entregue integralmente em ${data}.`);
-    await registrarAuditoriaSistemaV312(env, usuario.id, "DIGITAL", "ENTREGA_REMESSA", "REMESSA", id, "data_entrega_real", remessa.data_entrega_real || null, data, `Entrega integral de ${total} paciente(s).`);
-    return redirect2(`/digital?ciclo=${remessa.ciclo_digital_id || 0}&ok=${encodeURIComponent(`${remessa.municipio} · Remessa ${String(remessa.numero).padStart(2, "0")} entregue integralmente.`)}`);
+      `).bind(data, usuario.id, data, usuario.id, id),
+      env.db.prepare(`UPDATE trabalhos AS t
+        SET entregue=1,data_entrega=?,entrega_registrada_por=?,arquivado=0
+        WHERE changes() > 0 AND t.remessa_id=? AND t.excluido=0 AND ${sqlTrabalhoDigitalPronto()}
+        RETURNING id
+      `).bind(data, usuario.id, id)
+    ]);
+    if (!alteracao.meta?.changes) return textResponse2("A remessa está vazia ou possui trabalhos pendentes sem liberação para retorno.", 409);
+    const entregues = trabalhos.results || [];
+    for (const t of entregues) await registrarHistorico2(env, t.id, usuario.id, "ENTREGA_REMESSA_COMPLETA", `Trabalho entregue na remessa ${String(remessa.numero).padStart(2, "0")} em ${data}.`);
+    await registrarAuditoriaSistemaV312(env, usuario.id, "DIGITAL", "ENTREGA_REMESSA", "REMESSA", id, "data_entrega_real", remessa.data_entrega_real || null, data, `Entrega registrada para ${entregues.length} trabalho(s) pronto(s).`);
+    return redirect2(`/digital?ciclo=${remessa.ciclo_digital_id || 0}&ok=${encodeURIComponent(`${remessa.municipio} · Entrega da remessa ${String(remessa.numero).padStart(2, "0")} registrada.`)}`);
   }
   return null;
 }
@@ -10267,10 +10285,11 @@ function paginaMunicipioDetalhe(usuario, municipio, pacientesDigitais, pacientes
     const convencionalProntos = Number(remessa.convencional_prontos || 0);
     const total = digital + convencional;
     const prontos = digitalProntos + convencionalProntos;
-    const pendentes = Math.max(0, total - prontos);
+    const paraRetorno = Number(remessa.digital_retorno || 0);
+    const pendentes = Math.max(0, total - prontos - paraRetorno);
     const status = statusRemessaIntegrada(remessa);
     const podeFinalizar = isCoord(usuario) && total > 0 && pendentes === 0;
-    const podeEntregar = isCoord(usuario) && !!remessa.data_finalizacao;
+    const podeEntregar = isCoord(usuario) && !!remessa.data_finalizacao && pendentes === 0;
     return `
 <div class="card" style="margin-bottom:14px">
   <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start;flex-wrap:wrap">
@@ -10295,6 +10314,7 @@ function paginaMunicipioDetalhe(usuario, municipio, pacientesDigitais, pacientes
     <div><span class="mini">Pendentes</span><strong style="display:block;font-size:20px">${pendentes}</strong></div>
   </div>
 
+  ${paraRetorno ? `<div class="info" style="margin-top:12px">${paraRetorno} trabalho(s) sem produção nesta remessa, com motivo registrado para retorno ao município.</div>` : ""}
   ${Number(remessa.convencional_qualidade || 0) ? `<div class="info" style="margin-top:12px"><strong>Qualidade:</strong> ${Number(remessa.convencional_qualidade || 0)} trabalho(s) convencional(is) aguardando inspeção.</div>` : ""}
   ${remessa.observacao ? `<p class="nota">${escapeHtml(remessa.observacao)}</p>` : ""}
 
@@ -10311,7 +10331,7 @@ function paginaMunicipioDetalhe(usuario, municipio, pacientesDigitais, pacientes
         <label>Data de finalização
           <input type="date" name="data_finalizacao" value="${escapeHtml(remessa.data_finalizacao || "")}" required>
         </label>
-        ${pendentes > 0 && !remessa.data_finalizacao ? `<div class="mini" style="margin-bottom:8px">Ainda existem ${pendentes} trabalho(s) pendente(s). A finalização ficará bloqueada até todos estarem prontos.</div>` : ""}
+        ${pendentes > 0 ? `<div class="mini" style="margin-bottom:8px">Há ${pendentes} trabalho(s) pendente(s) sem liberação para retorno.</div>` : ""}
         <button ${podeFinalizar || remessa.data_finalizacao ? "" : "disabled"}>${remessa.data_finalizacao ? "Atualizar finalização" : "Finalizar remessa"}</button>
       </form>
 
@@ -19426,7 +19446,8 @@ function paginaDigitalV31(usuario, dados, cicloId, mensagem = "", tipo = "sucess
     const prontos = Number(r.prontos || 0);
     const entregue = Boolean(r.data_entrega_real);
     const fechada = Boolean(r.data_finalizacao || r.data_entrega_real);
-    const pronta = total > 0 && prontos === total && !entregue;
+    const paraRetorno = Number(r.retorno || 0);
+    const pronta = total > 0 && prontos + paraRetorno >= total && !entregue;
     const status = entregue ? "ENTREGUE" : pronta ? "PRONTA" : total ? "EM_PRODUCAO" : "AGUARDANDO";
     const percentual = total ? Math.round(prontos / total * 100) : 0;
     const elegiveis = dados.semRemessa.filter((p) => String(p.municipio || "").trim().toLowerCase() === String(r.municipio || "").trim().toLowerCase());
@@ -19439,10 +19460,11 @@ function paginaDigitalV31(usuario, dados, cicloId, mensagem = "", tipo = "sucess
       <div style="margin:14px 0"><strong id="resumo-remessa-v323-${r.id}" data-prontos="${prontos}" data-total="${total}" style="font-size:22px">${prontos}/${total}</strong> <span id="percentual-remessa-v323-${r.id}" class="mini">pacientes prontos · ${percentual}%</span></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin:7px 0 10px">
         <span class="badge neutro">${total} paciente(s) cadastrado(s)</span>
+        ${paraRetorno ? `<span class="badge alerta">${paraRetorno} para retorno ao município</span>` : ""}
         <span id="proteses-remessa-v325-${r.id}" data-total="${Number(r.total_proteses || 0)}" class="badge andamento">${Number(r.total_proteses || 0)} prótese(s) cadastrada(s)</span>
       </div>
       <div style="height:8px;background:#20292f;border-radius:999px;overflow:hidden"><div id="barra-remessa-v323-${r.id}" style="height:100%;width:${percentual}%;background:currentColor;opacity:.65"></div></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px"><a class="botao botao-sec" href="/trabalhos?remessa=${r.id}#lista-pacientes-digitais">Abrir pacientes</a>${podeImportarFolhasV330(usuario) && !fechada ? `<a class="botao botao-sec" href="/remessas/${r.id}/importar-folhas">Importar foto / PDF</a>` : ""}${pronta && podeGerenciar ? `<form method="POST" action="/remessas/${r.id}/entregar" style="display:flex;gap:6px;align-items:end"><label style="margin:0">Data da entrega<input type="date" name="data_entrega_real" required value="${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}"></label><button>Registrar entrega completa</button></form>` : ""}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px"><a class="botao botao-sec" href="/trabalhos?remessa=${r.id}#lista-pacientes-digitais">Abrir pacientes</a>${podeImportarFolhasV330(usuario) && !fechada ? `<a class="botao botao-sec" href="/remessas/${r.id}/importar-folhas">Importar foto / PDF</a>` : ""}${pronta && podeGerenciar ? `<form method="POST" action="/remessas/${r.id}/entregar" style="display:flex;gap:6px;align-items:end"><label style="margin:0">Data da entrega<input type="date" name="data_entrega_real" required value="${(/* @__PURE__ */ new Date()).toISOString().slice(0, 10)}"></label><button>Registrar entrega da remessa</button></form>` : ""}</div>
       ${podeGerenciar && !fechada ? blocoCadastroRapidoV323(r) : ""}
       ${podeGerenciar && !fechada ? `<details style="margin-top:12px"><summary style="cursor:pointer;font-weight:800">+ Cadastro individual</summary><form method="POST" action="/remessas/${r.id}/novo-paciente" style="margin-top:10px"><div class="form-grid"><label class="full">Município<input value="${escapeHtml(r.municipio)}" readonly></label><label>Paciente<input name="paciente" required minlength="2"></label>${camposTrabalhosMunicipais(podeGerirPecasMunicipais(usuario))}<div class="full"><button>Criar paciente na remessa</button></div></div></form></details>` : ""}
       ${podeGerenciar && fechada ? `<div class="info" style="margin-top:12px"><strong>🔒 Remessa encerrada · somente consulta.</strong><br>Novos pacientes, cadastro em lote, importação e vínculos estão bloqueados. Para novos pacientes, crie uma nova remessa.</div>` : ""}
@@ -29387,7 +29409,7 @@ const legacy = {
         }
         const total = Number(remessa.digital_total || 0) + Number(remessa.convencional_total || 0);
         const prontos = Number(remessa.digital_prontos || 0) + Number(remessa.convencional_prontos || 0);
-        const pendentes = Math.max(0, total - prontos);
+        const pendentes = Math.max(0, total - prontos - Number(remessa.digital_retorno || 0));
         if (!remessa.data_finalizacao && (total === 0 || pendentes > 0)) {
           const texto = total === 0 ? "Esta remessa ainda não possui pacientes vinculados." : `Ainda existem ${pendentes} trabalho(s) pendente(s). Finalize a produção antes de finalizar a remessa.`;
           return redirect(retorno + "&erro=" + encodeURIComponent(texto));
@@ -29421,7 +29443,7 @@ const legacy = {
         }
         const total = Number(remessa.digital_total || 0) + Number(remessa.convencional_total || 0);
         const prontos = Number(remessa.digital_prontos || 0) + Number(remessa.convencional_prontos || 0);
-        if (total === 0 || prontos < total) {
+        if (total === 0 || prontos + Number(remessa.digital_retorno || 0) < total) {
           return redirect(retorno + "&erro=" + encodeURIComponent("A remessa possui trabalhos pendentes e ainda não pode ser entregue."));
         }
         await env.db.prepare(`
