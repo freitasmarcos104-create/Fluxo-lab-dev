@@ -6,7 +6,7 @@ import {
 } from "./modules/trabalhos-municipais.js";
 import { gerirTrabalho, atalhosLixeira } from "./modules/gestao-trabalho.js";
 import { trabalhosClinica, podeAcessarClinica } from "./modules/trabalhos-clinica.js";
-import { obterUsuarioLogado } from "./core/auth.js";
+import { ehAdministradorOuGerencia, obterUsuarioLogado } from "./core/auth.js";
 import { dataCurtaLaboratorio as dataCurtaComunicacaoV322 } from "./core/data-local.js";
 import { cadastrarCursoAnatomia, renderCheckpointAnatomia, TITULO_CURSO_ANATOMIA } from "./modules/curso-anatomia.js";
 // FLUXO LAB V5.9.0 — EDITOR DE ANOTAÇÕES FORMATADAS
@@ -5734,7 +5734,7 @@ function layout(conteudo, titulo = "Fluxo Lab", usuario = null) {
           <span>Digital</span>
         </a>
         ` : "";
-    const fluxoIa = usuarioTemAreaDigital(usuario) ? `
+    const fluxoIa = ehAdministradorOuGerencia(usuario) ? `
         <a href="/digital/fluxo-ia">
           <span class="nav-icone">✦</span>
           <span>Fluxo IA</span>
@@ -25896,7 +25896,7 @@ async function rotearV31Base(request, env, url, caminho) {
   const respostaFluxoIa = await handleFluxoIaRoutes(request, env, url, caminho, metodo, {
     clausulaVisibilidadeTrabalhoDigitalV345, htmlResponse, jsonResponseV32, layout,
     obterTrabalho, obterUsuarioLogado, redirect, textResponse,
-    usuarioPodeVerTrabalhoDigitalV345, usuarioTemAreaDigital
+    usuarioPodeVerTrabalhoDigitalV345
   });
   if (respostaFluxoIa) return respostaFluxoIa;
   const respostaPacotesV49 = await handleDigitalPackageRoutesV49(request, env, url, caminho, metodo, { PACOTE_EXTENSOES_V321, anexarMensagemV3171, avisoPrioridadeV315, cabecalhosSegurancaV30, caminhoRelativoSeguroV321, confirmarRecebimentoPacoteV344, deletarChavesR2V321, extensaoArquivoV321, formatarBytesV32, formularioEnvioV315, htmlResponse, jsonResponseV32, listarArquivosPacoteV321, listarEntregasV315, listarPacotesTrabalhoV321, listarPacotesVisiveisV321, mimeArquivoV321, nomePacoteSeguroV321, obterPacoteV321, obterTrabalho, obterUsuarioLogado, paginaCaixaArquivosV321, paginaPacotesTrabalhoV321, pendentesImpressaoV315, podeGerenciarAreaV31, redirect, registrarAuditoriaSistemaV31, registrarEventoPacoteV321, respostaZipPacoteV321, resumoArmazenamentoStlV32, rotuloTipoArquivoV315, setoresDigitaisUsuarioV321, textResponse, urlBasePacoteV3171, usuarioPodeAcessarPacoteV3171, usuarioPodeAcessarUploadPacoteV3171, usuarioPodeCriarFluxoV321, usuarioPodeExcluirPacoteV321, usuarioPodeVerPacoteV321, usuarioPodeVerTrabalhoDigitalV345, usuarioTemAreaDigital, voltarSeguroV3171 });
