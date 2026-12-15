@@ -1,4 +1,6 @@
 import { resumoProgressoRemessaV362DomainV45 as progressoRemessa } from "./remittance-progress.js";
+import { ehAdministradorOuGerencia } from "../core/auth.js";
+
 export const ROTA = "/cronograma-municipios";
 const tipos = {ESCANEAMENTO:"Escaneamento",ENTREGA:"Entrega",RETORNO:"Retorno"};
 const unidades = {NAO_DEFINIDA:"Não definida",PACIENTES:"Pacientes",PROTESES:"Próteses"};
@@ -9,11 +11,9 @@ const resposta = (msg,status=400) => new Response(msg,{status,headers:{"content-
 const hoje = () => new Intl.DateTimeFormat("en-CA",{timeZone:"America/Sao_Paulo",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
 export function dataValida(s){return /^\d{4}-\d{2}-\d{2}$/.test(s)&&!isNaN(Date.parse(s))&&new Date(s+"T00:00:00Z").toISOString().slice(0,10)===s;}
 export function somarDia(s,n){const d=new Date(s+"T00:00:00Z");d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);}
-export function permissoesCronograma(u){
- const perfil=u?.perfil, areas=String(u?.areas_v31||"").split("|");
- const digital=areas.includes("DIGITAL")||(!u?.areas_v31&&["DIGITAL","AMBOS"].includes(String(u?.area_producao|| (perfil==="FUNCIONARIO"?"DIGITAL":"")).toUpperCase()));
- const gestao=["ADMINISTRADOR","COORDENADOR"].includes(perfil)||(perfil==="GERENCIA"&&digital);
- return {ler:gestao||perfil==="FUNCIONARIO"||perfil==="CADASTRO",editar:gestao,producao:gestao};
+export function permissoesCronograma(usuario) {
+  const acesso = ehAdministradorOuGerencia(usuario);
+  return { ler: acesso, editar: acesso, producao: acesso };
 }
 export function periodo(data,modo){
  const inicioMes=data.slice(0,7)+"-01",d=new Date(inicioMes+"T00:00:00Z");d.setUTCMonth(d.getUTCMonth()+1);
