@@ -5,8 +5,7 @@ import { handleStlStorageRoutesV49 } from "../worker/routes/stl-storage.js";
 
 function dependencies(overrides = {}) {
   return {
-    obterUsuarioLogado: async () => ({ id: 7, perfil: "FUNCIONARIO" }),
-    usuarioTemAreaDigital: () => true,
+    obterUsuarioLogado: async () => ({ id: 7, perfil: "GERENCIA" }),
     clausulaVisibilidadeTrabalhoDigitalV345: () => ({ sql: " AND t.responsavel_id = ? ", args: [7] }),
     usuarioPodeVerTrabalhoDigitalV345: async () => true,
     obterTrabalho: async (_env, id) => ({ id, codigo: "TESTE-1", paciente: "Caso sintético", municipio: "Treino", excluido: 0 }),
@@ -97,12 +96,29 @@ test("o parser reconhece a cor geral do cabeçalho Magics em STL binário", () =
   assert.ok(Array.from(stl.colors.slice(0, 3)).every((value, i) => Math.abs(value - [32 / 255, 128 / 255, 1][i]) < 1e-6));
 });
 
-test("a tela exige sessão e área Digital", async () => {
-  const noSession = await handleFluxoIaRoutes(new Request("https://lab.test/digital/fluxo-ia"), {}, new URL("https://lab.test/digital/fluxo-ia"), "/digital/fluxo-ia", "GET", dependencies({ obterUsuarioLogado: async () => null }));
-  assert.deepEqual(noSession, { kind: "redirect", url: "/" });
+test("o Fluxo IA exige sessão de Administrador ou Gerência na página e nas APIs", async () => {
+  const requisitar = (path, usuario) => {
+    const url = new URL(path, "https://lab.test");
+    return handleFluxoIaRoutes(new Request(url), {}, url, url.pathname, "GET", dependencies({
+      obterUsuarioLogado: async () => usuario,
+    }));
+  };
+  const pagina = "/digital/fluxo-ia";
+  const apis = ["/api/digital/fluxo-ia/pacientes?q=treino", "/api/digital/fluxo-ia/trabalhos/42"];
 
-  const noArea = await handleFluxoIaRoutes(new Request("https://lab.test/digital/fluxo-ia"), {}, new URL("https://lab.test/digital/fluxo-ia"), "/digital/fluxo-ia", "GET", dependencies({ usuarioTemAreaDigital: () => false }));
-  assert.equal(noArea.status, 403);
+  assert.deepEqual(await requisitar(pagina, null), { kind: "redirect", url: "/" });
+  for (const path of apis) assert.equal((await requisitar(path, null)).status, 401);
+
+  for (const perfil of ["FUNCIONARIO", "CADASTRO", "COORDENADOR"]) {
+    for (const path of [pagina, ...apis]) {
+      const resposta = await requisitar(path, { perfil, areas_v31: "DIGITAL" });
+      assert.equal(resposta.status, 403);
+    }
+  }
+
+  for (const perfil of ["ADMINISTRADOR", "GERENCIA"]) {
+    assert.equal((await requisitar(pagina, { perfil })).kind, "html");
+  }
 });
 
 test("a busca de paciente aplica a cláusula de visibilidade do trabalho", async () => {

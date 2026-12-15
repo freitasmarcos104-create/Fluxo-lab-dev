@@ -3,6 +3,10 @@
 // O encoder é privado deste módulo. O restante da aplicação mantém seu próprio encoder para os pacotes ZIP.
 const encoder = new TextEncoder();
 
+export function ehAdministradorOuGerencia(usuario) {
+  return usuario?.perfil === "ADMINISTRADOR" || usuario?.perfil === "GERENCIA";
+}
+
 export function bytesToHex(bytes) {
   return [...new Uint8Array(bytes)]
     .map(b =>

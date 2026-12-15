@@ -1,3 +1,5 @@
+import { ehAdministradorOuGerencia } from "../core/auth.js";
+
 const PAGE_STYLE = `
 <style>
 .fluxo-ia-page{--fia-bg:#0b1220;--fia-panel:#142337;--fia-panel-2:#192b41;--fia-border:#2b4058;--fia-text:#e8eff6;--fia-muted:#a6b7c8;--fia-teal:#24c7a7;--fia-blue:#418cff;color:var(--fia-text);background:radial-gradient(ellipse at 82% 0%,#153348 0,transparent 36%),var(--fia-bg);border-radius:22px;padding:clamp(18px,3vw,34px);min-height:calc(100vh - 140px)}
@@ -340,7 +342,10 @@ export async function handleFluxoIaRoutes(request, env, url, caminho, metodo, de
 
   const usuario = await deps.obterUsuarioLogado(request, env);
   if (!usuario) return pagina ? deps.redirect("/") : deps.jsonResponseV32({ mensagem: "Sessão expirada." }, 401);
-  if (!deps.usuarioTemAreaDigital(usuario)) return pagina ? deps.textResponse("Acesso negado à Área Digital.", 403) : deps.jsonResponseV32({ mensagem: "Acesso negado à Área Digital." }, 403);
+  if (!ehAdministradorOuGerencia(usuario)) {
+    const mensagem = "Fluxo IA disponível apenas para Gerência e Administrador.";
+    return pagina ? deps.textResponse(mensagem, 403) : deps.jsonResponseV32({ mensagem }, 403);
+  }
 
   if (pagina) return deps.htmlResponse(deps.layout(renderFluxoIaViewerPage(), "Fluxo IA", usuario));
   if (busca) {
