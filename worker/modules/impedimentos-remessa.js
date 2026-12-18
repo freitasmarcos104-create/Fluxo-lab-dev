@@ -28,6 +28,10 @@ export function sqlAvisoRemessaV516(alias="t"){
   return `(SELECT ca.mensagem FROM chat_trabalho ca WHERE ca.trabalho_id=${alias}.id AND ca.tipo='PENDENCIA' AND ca.resolvido=0 AND ca.mensagem LIKE ('[FLREMESSA:' || ${alias}.remessa_id || ':%') ORDER BY ca.id DESC LIMIT 1)`;
 }
 
+export function sqlNaoProduzirNestaRemessa() {
+  return `COALESCE(instr(${sqlAvisoRemessaV516()}, '[FLREMESSA:' || t.remessa_id || ':NAO_PRODUZIR:'), 0) = 1`;
+}
+
 export function renderAvisoRemessaV516(mensagem,remessaId=0){
  const aviso=lerImpedimentoV516(mensagem,remessaId);
  if(!aviso)return "";

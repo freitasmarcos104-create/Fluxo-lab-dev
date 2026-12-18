@@ -1,12 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import {
   construirMensagemImpedimentoV516,
   lerImpedimentoV516,
   renderAvisoRemessaV516,
   renderFormImpedimentoRemessaV516,
   resumoImpedimentosV516,
-  sqlAvisoRemessaV516
+  sqlAvisoRemessaV516,
+  sqlNaoProduzirNestaRemessa
 } from "../worker/modules/impedimentos-remessa.js";
 import { renderPainelProtesesRemessaV515 } from "../worker/modules/remessas-proteses.js";
 
@@ -65,4 +67,24 @@ test("subconsulta restringe aviso ao paciente, a remessa e a pendencias abertas"
   assert.match(sql,/ca.resolvido=0/);
   assert.match(sql,/t.remessa_id/);
   assert.throws(()=>sqlAvisoRemessaV516("t; DROP TABLE trabalhos"));
+});
+
+test("fechamento aceita somente o aviso ativo mais recente de não produzir na remessa", (t) => {
+  const db = new DatabaseSync(":memory:");
+  t.after(() => db.close());
+  db.exec(`
+    CREATE TABLE trabalhos (id INTEGER, remessa_id INTEGER);
+    CREATE TABLE chat_trabalho (id INTEGER PRIMARY KEY, trabalho_id INTEGER, tipo TEXT, resolvido INTEGER, mensagem TEXT);
+    INSERT INTO trabalhos VALUES (1, 4), (2, 4), (3, 4), (4, 4), (5, 4), (6, 4);
+  `);
+  const inserir = db.prepare("INSERT INTO chat_trabalho (trabalho_id, tipo, resolvido, mensagem) VALUES (?, 'PENDENCIA', ?, ?)");
+  inserir.run(1, 0, aviso(4));
+  inserir.run(2, 0, aviso(4, "AGUARDANDO"));
+  inserir.run(3, 0, aviso(3));
+  inserir.run(4, 1, aviso(4));
+  inserir.run(5, 0, aviso(4));
+  inserir.run(5, 0, aviso(4, "AGUARDANDO"));
+
+  const elegiveis = db.prepare(`SELECT t.id FROM trabalhos t WHERE ${sqlNaoProduzirNestaRemessa()} ORDER BY t.id`).all();
+  assert.deepEqual(elegiveis.map(({ id }) => id), [1]);
 });
