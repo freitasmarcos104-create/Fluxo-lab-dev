@@ -33,6 +33,19 @@ export function escaparHtmlProtesesV515(valor) {
   return String(valor??"").replace(/[&<>"']/g, caractere=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[caractere]));
 }
 
+function renderEditarPacienteRemessa(paciente, remessaId, habilitado) {
+  const id = Number(paciente.id);
+  const remessa = Number(remessaId);
+  if (!habilitado || !Number.isSafeInteger(id) || id < 1 || !Number.isSafeInteger(remessa) || remessa < 1) return "";
+  const nome = escaparHtmlProtesesV515(paciente.paciente);
+  return `<details style="margin-top:6px"><summary style="cursor:pointer;font-weight:700">Editar paciente</summary>
+    <form method="POST" action="/remessas/${remessa}/pacientes/${id}/editar" style="display:grid;gap:7px;margin-top:8px;min-width:200px">
+      <input type="hidden" name="nome_anterior" value="${nome}">
+      <label style="margin:0">Nome do paciente<input name="paciente" value="${nome}" minlength="2" maxlength="120" required></label>
+      <button type="submit">Salvar nome</button>
+    </form></details>`;
+}
+
 export function renderBadgesProtesesRemessaV515(paciente) {
   const rotulo = rotuloSelecaoProtesesRemessaV515(paciente);
   const combinado = rotulo.includes(" + ");
@@ -108,8 +121,9 @@ export function renderPainelProtesesRemessaV515(pacientes, remessaId, opcoes={})
     const badge=renderBadgesProtesesRemessaV515(p);
     const aviso=renderAvisoRemessaV516(p.aviso_remessa,remessaId);
     const formulario=renderFormImpedimentoRemessaV516(p.id,remessaId,p.aviso_remessa,Boolean(opcoes.permitirEdicao));
-    grupos.get(selecao).push(`<div class="fl-prot-paciente-v515" ${dados}><div>${nomeCompleto}</div><div>${badge}</div><div class="mini">Superior: ${superior} · Inferior: ${inferior}</div>${aviso}${formulario}</div>`);
-    return `<tr ${dados}><td>${nomeCompleto}${aviso}${formulario}</td><td>${badge}</td><td>${superior}</td><td>${inferior}</td></tr>`;
+    const editar=renderEditarPacienteRemessa(p,remessaId,Boolean(opcoes.permitirEdicao));
+    grupos.get(selecao).push(`<div class="fl-prot-paciente-v515" ${dados}><div>${nomeCompleto}</div><div>${badge}</div><div class="mini">Superior: ${superior} · Inferior: ${inferior}</div>${editar}${aviso}${formulario}</div>`);
+    return `<tr ${dados}><td>${nomeCompleto}${editar}${aviso}${formulario}</td><td>${badge}</td><td>${superior}</td><td>${inferior}</td></tr>`;
   });
   const ordenados=[...grupos.entries()].sort(([a],[b])=>{
     const ordem={PT:0,PPR:1,"PPR + PT":2};
