@@ -12,6 +12,58 @@ export async function handleRemittanceCrudRoutesV46(request, env, url, caminho, 
   const metodo = request.method;
   let match = null;
 
+  const editarPaciente = caminho.match(/^\/remessas\/(\d+)\/pacientes\/(\d+)\/editar$/);
+  if (editarPaciente && metodo === "POST") {
+    const usuario = await obterUsuarioLogado(request, env);
+    if (!usuario) return redirect("/");
+    if (!podeCadastrarDigitalV3418(usuario)) return textResponse("Acesso negado.", 403);
+    if (request.headers.get("Origin") !== url.origin) return textResponse("Origem inválida.", 403);
+
+    const remessaId = Number(editarPaciente[1]);
+    const trabalhoId = Number(editarPaciente[2]);
+    if (!Number.isSafeInteger(remessaId) || remessaId < 1 || !Number.isSafeInteger(trabalhoId) || trabalhoId < 1)
+      return textResponse("Cadastro inválido.", 400);
+    const remessa = await obterRemessa(env, remessaId);
+    if (!remessa) return textResponse("Remessa não encontrada.", 404);
+    const retorno = (chave, mensagem) => {
+      const params = new URLSearchParams();
+      if (isCadastro(usuario)) {
+        if (remessa.ciclo_digital_id) params.set("ciclo", String(remessa.ciclo_digital_id));
+      } else {
+        params.set("remessa", String(remessaId));
+        params.set("mes", "");
+      }
+      params.set(chave, mensagem);
+      const pagina = isCadastro(usuario) ? "/cadastro" : "/trabalhos";
+      const ancora = isCadastro(usuario) ? `cadastro-remessa-${remessaId}` : "lista-pacientes-digitais";
+      return redirect(`${pagina}?${params}#${ancora}`);
+    };
+    if (remessa.data_finalizacao || remessa.data_entrega_real)
+      return retorno("erro", "A remessa foi encerrada. O nome não foi alterado.");
+
+    const dados = await request.formData();
+    const nome = String(dados.get("paciente") || "").trim();
+    const anterior = String(dados.get("nome_anterior") || "");
+    if (nome.length < 2 || nome.length > 120 || !anterior)
+      return retorno("erro", "Informe um nome de 2 a 120 caracteres.");
+    if (nome === anterior) return retorno("ok", "Nenhuma alteração no nome.");
+
+    const agora = new Date().toISOString();
+    const condicao = `t.id=? AND t.remessa_id=? AND t.excluido=0 AND t.paciente=?
+      AND EXISTS (SELECT 1 FROM remessas r WHERE r.id=t.remessa_id
+        AND COALESCE(r.data_finalizacao,'')='' AND COALESCE(r.data_entrega_real,'')='')`;
+    const historico = env.db.prepare(`INSERT INTO historico (trabalho_id,usuario_id,acao,detalhes,criado_em)
+      SELECT t.id,?,'NOME_CORRIGIDO',t.paciente || ' → ' || ?,? FROM trabalhos t WHERE ${condicao}`)
+      .bind(usuario.id, nome, agora, trabalhoId, remessaId, anterior);
+    const atualizar = env.db.prepare(`UPDATE trabalhos AS t SET paciente=? WHERE ${condicao}`)
+      .bind(nome, trabalhoId, remessaId, anterior);
+    const resultado = await env.db.batch([historico, atualizar]);
+    if (!Number(resultado[1]?.meta?.changes || 0))
+      return retorno("erro", "O cadastro mudou ou está indisponível. Reabra a lista e confira o nome.");
+    await registrarAuditoriaSistemaV31(env, usuario.id, "DIGITAL", "EDITAR_PACIENTE_REMESSA", "TRABALHO", trabalhoId, "paciente", anterior, nome, null);
+    return retorno("ok", "Nome do paciente atualizado.");
+  }
+
   let matchV311 = caminho.match(/^\/remessas\/(\d+)\/novo-paciente$/);
   if (matchV311 && metodo === "POST") {
     const usuario = await obterUsuarioLogado(request, env);
